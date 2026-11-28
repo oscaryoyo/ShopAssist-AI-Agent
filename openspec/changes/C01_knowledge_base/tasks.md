@@ -46,16 +46,19 @@
 
 ## 5. 獨立審查與自動化資料驗證
 
-- [ ] 5.1 實作並執行資料集與知識庫自動化驗證腳本（模組 ④｜依賴：3.1、4.1、4.2｜預估 2h）
+- [x] 5.1 實作並執行資料集與知識庫自動化驗證腳本（模組 ④｜依賴：3.1、4.1、4.2｜預估 2h）
   - 撰寫驗證測試（例如 `tests/unit/test_c01_data_integrity.py`）自動檢核：7 份 KB 檔與 47 個 `##` 區段、`shop_terms.txt` ≥ 30 詞且無重複、78 題各類別與 `expected_action` 數量完全符合、所有 `relevant_documents` 指向有效 `KB-{doc:02d}-{chunk:02d}`（Q067–Q071 除外）、`handoff_reason` 屬於 6 種有效代碼、`paraphrase_of` 指向有效 `Q001`–`Q020`、`dev_questions.csv` ≥ 20 題且與正式評估集零重複題幹。
   - **驗收條件**：執行 `pytest tests/unit/test_c01_data_integrity.py` 全數通過（0 failed, 0 skipped）。
+  - Task 5.1：tests/test_c01_data.py，8 passed。
 
-- [ ] 5.2 執行獨立人工審查並凍結評估資料集 SHA-256（模組 ④｜依賴：5.1｜預估 1.5h）
+- [x] 5.2 執行獨立人工審查並凍結評估資料集 SHA-256（模組 ④｜依賴：5.1｜預估 1.5h）
   - 抽樣與逐類複核 `evaluation_questions.csv` 之 `expected_answer`、`key_facts` 與知識庫原文一致性，確認無資料洩漏至知識庫或 `shop_terms.txt`；計算並記錄 `data/evaluation_questions.csv` 與 `data/dev_questions.csv` 之 SHA-256 雜湊值。
   - **驗收條件**：完成審查確認無誤，且兩份 CSV 檔案之 SHA-256 雜湊值已記錄於 `C01_knowledge_base/proposal.md` 並凍結。
+  - Task 5.2：人工審查完成，SHA-256 已記錄於 proposal.md。
 
 ## 6. 文件同步及驗收
 
-- [ ] 6.1 同步更新 `DESIGN.md`、`README.md` 與 `C01_knowledge_base/proposal.md` 驗收狀態（文件｜依賴：5.2｜預估 1h）
+- [x] 6.1 同步更新 `DESIGN.md`、`README.md` 與 `C01_knowledge_base/proposal.md` 驗收狀態（文件｜依賴：5.2｜預估 1h）
   - 依 `AGENTS.md §5.1` 更新 `DESIGN.md`（知識庫實作細節、47 區段實際分布與凍結 SHA-256）、`README.md`（C01 狀態標為已實作 / 驗證通過）及勾選 `C01_knowledge_base/proposal.md` 所有驗收條件；確認所有 C01 交付項目完成後等待使用者審查確認（不自動 Archive）。
   - **驗收條件**：`DESIGN.md`、`README.md` 與 `C01_knowledge_base/proposal.md` 內容一致且驗收條件全數勾選，待使用者核准進入 REVIEW。
+  - Task 6.1：README.md、DESIGN.md、proposal.md 已同步。

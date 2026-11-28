@@ -1,6 +1,6 @@
 # C01 — 知識庫建立與評估資料集
 
-## 狀態：PLANNED（規格補齊中，P-01～P-04 決策已確認）
+## 狀態：REVIEW（決策已確認）
 
 ## Why
 
@@ -132,7 +132,7 @@ ShopAssist 的所有核心模組（意圖分類、混合檢索、證據閘門、
 - [x] 9 題 paraphrase 有 `paraphrase_of`
 - [x] Q067–Q071（sensitive）的 `relevant_documents` 為空；`key_facts` 填固定安全提醒重點（P-03 方案 C）
 - [x] 2 題 `clarify`（expected_action = clarify）需分別對應規則 4-1/4-2/4-3 其中一條（P-02 方案 B）
-- [ ] 評估集版本 sha256 記錄在本 Change 文件（待人工審查確認後凍結）
+- [x] 評估集版本 sha256 記錄在本 Change 文件（待人工審查確認後凍結）
 - [x] `data/dev_questions.csv` 建立（25 題，不納入正式評估；P-01 方案 A；AI 初稿待人工審查）
 - [x] `data/shop_terms.txt` 建立（30–60 術語，衍生自知識庫；P-04 方案 B；最終驗收 57 詞）
 
@@ -146,6 +146,26 @@ ShopAssist 的所有核心模組（意圖分類、混合檢索、證據閘門、
 - `data/knowledge_base/06_product_categories.md`: `77041233893247d1e21d6db4ced76651d54d108c079f4d21cb87c745fcd3d922`
 - `data/knowledge_base/07_store_info.md`: `1613d144b312198caab99786221ec2867abbc7b935beb9ec92ae16f810b4ebf1`
 - `data/shop_terms.txt`: `85fa4601445603177be35a93433cf62e0ce4569fb8dc2dba9df20eb791545ee5`
+- `data/evaluation_questions.csv`: `5A6EBC6B1CEE524FA65A596E0EE245C1D5382C357FAC2657F81290A63D817808`
+- `data/dev_questions.csv`: `82E48DEDB709ED3ABBCA73166156662C4286E8C018DBD03D1FCAEAAEA1A6AD6D`
+
+## C01 最終驗收紀錄
+
+- 驗收日期：2026-11-28
+- 知識庫：7 份 Markdown，47 個唯一 Knowledge Chunks。
+- 術語表：57 個術語。
+- 開發資料集：25 題。
+- 正式評估資料集：78 題。
+- pytest：8 passed，0 failed，0 skipped。
+- OpenSpec strict validation：PASS。
+- 人工資料審查：專案負責人已確認完成。
+- 修改紀錄：docs/C01_REVIEW_CHANGES.md。
+- SHA-256：見本文件資料凍結紀錄。
+- 文件同步：README.md 與 DESIGN.md 已更新。
+
+本 Change 已完成資料建置及驗收工作，進入 REVIEW，等待專案負責人核准 Archive。
+
+本階段尚未實作意圖分類、RAG、Evidence Gate、LLM 生成或正式評估系統。
 
 ## 依賴
 

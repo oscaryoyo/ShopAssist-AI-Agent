@@ -165,3 +165,19 @@ Proposal §5 模組編號對照：
 三個實驗版本：A_llm_only / B_rag_basic / C_shopassist
 評估集：data/evaluation_questions.csv（78 題，凍結後不修改）
 ```
+## MVP Development Policy
+
+本專案為課程作業，以完成可運作、可驗證、可交付的 MVP 為優先。
+
+- 遵循既有 OpenSpec 規格及已核准設計決策。
+- 不增加原研究範圍以外的功能。
+- 優先採用簡單、可讀、可測試的實作。
+- 避免過度抽象化與非必要依賴。
+- 每次僅讀取當前 Change 所需檔案。
+- 規格同步後直接實作及測試，重大衝突才要求人工確認。
+- 已驗收模組不重複開發。
+- 不使用正式評估集進行調參。
+- 不降低原定驗收標準。
+- 不捏造測試或實驗結果。
+- 非必要改善記錄至 Limitations 或 Future Work。
+- 控制對話輸出及 Token 消耗。

@@ -1,0 +1,7 @@
+# ShopAssist 開發與測試依賴（C03 階段）
+pytest>=9.0.0
+pytest-cov>=7.0.0
+jieba>=0.42.1
+rank-bm25>=0.2.2
+numpy>=2.0.0
+sentence-transformers>=3.0.0

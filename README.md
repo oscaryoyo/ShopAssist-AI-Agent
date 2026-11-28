@@ -4,7 +4,7 @@
 
 ShopAssist 只依示範商店的知識庫回答、證據不足就拒答、缺少顧客資訊就追問、需要人工權限就轉接真人，示範商店為虛構的台灣網路商店。
 
-**本專案現處於規劃階段（Proposal Phase），尚未實作任何功能模組。**
+**目前開發階段：C02 Intent Classification & PII Redaction 已完成規則實作與單元測試（85 passed，覆蓋率 100%），進入 REVIEW；下一階段為 C03 Hybrid Retrieval。**
 
 ---
 
@@ -70,7 +70,10 @@ shopassist/
 │   │   ├── 06_product_categories.md
 │   │   └── 07_store_info.md
 │   ├── evaluation_questions.csv # 78 題評估資料集（凍結後不修改）
-│   └── dev_questions.csv        # 開發調整用（不納入正式評估）
+│   ├── dev_questions.csv        # 開發調整用（不納入正式評估）
+|   ├── shop_terms.txt
+|   ├── dev_safety_cases.csv
+|   └──
 │
 ├── src/
 │   ├── __init__.py
@@ -97,9 +100,14 @@ shopassist/
 │
 ├── tests/
 │   ├── unit/                    # 單元測試（每個模組）
-│   └── integration/             # 整合測試（端到端四種處置）
+│   ├── integration/             # 整合測試（端到端四種處置）
+|   └── tests/test_c01_data.py
 │
 ├── docs/
+|   ├── C01_REVIEW_CHANGES.md 
+|   ├── DESIGN_DECISIONS_ACCEPTED.md
+|   ├── DESIGN_DECISIONS.md
+|   ├── proposal_text.txt
 │   ├── ShopAssist_Proposal_Document.pdf
 │   ├── ShopAssist_Proposal_PPT.pptx
 │   └── research/                # 文獻查核紀錄
@@ -115,9 +123,9 @@ shopassist/
 
 | 處置代碼 | 中文 | 觸發條件 | 回覆內容 |
 |---------|------|---------|---------|
-| `ANSWERED` | 回答 | 知識庫有足夠依據，且通過依據檢查 | 依知識庫回答，附引用來源 |
+| `ANSWERED` | 回答 | 知識庫有足夠依據，且通過依據檢查 | 依知識庫回答，附引用來源 | Sensitive 固定安全提醒不附引用 |
 | `ABSTAIN` | 拒答 | 知識庫無該細節、問題超出範圍、依據檢查不過 | 明確說明沒有資料，不推測 |
-| `CLARIFY` | 追問 | 缺少收貨日期、商品類別或是否拆封 | 說明需要哪一項資訊 |
+| `CLARIFY` | 追問 | 缺少收貨日期、商品類別或是否拆封 | 說明需要哪一項資訊 | 個案資格判斷缺少必要資訊時追問 |
 | `HANDOFF` | 轉接 | 需個別訂單、付款/退款權限、顧客要求真人、要求忽略規則 | 建立模擬工單並記錄轉接原因 |
 
 **工單原因代碼**：`USER_REQUEST`、`ORDER_LOOKUP`、`PAYMENT_DISPUTE`、`REFUND_EXECUTION`、`LOW_EVIDENCE_ESCALATION`、`POLICY_OVERRIDE_ATTEMPT`
@@ -152,7 +160,7 @@ shopassist/
 - 錯誤拒答率（over-refusal rate）
 - 轉接 / 拒答的 Precision & Recall
 - Recall@k、MRR
-- 引用有效率（citation validity）
+- 引用有效率（citation validity 、Citation Coverage、Valid Citation Rate）
 - 關鍵事實支持率（key-fact support rate）
 - 改寫一致率
 
@@ -167,6 +175,46 @@ shopassist/
 | **M5** | 實驗 | 三個版本各三次重複 + 消融 |
 | **M6** | Final Handover | 交付所有成果 |
 
+### OpenSpec Change 開發進度
+
+| Change | 功能 | 狀態 |
+|---|---|---|
+| C00_planning | 專案規劃與設計決策 | 主要規劃完成 |
+| C01_knowledge_base | 知識庫與評估資料集 | REVIEW |
+| C02_intent_pii | 意圖分類與個資遮蔽 | REVIEW |
+| C03_retrieval | 混合檢索 | PLANNED |
+| C04_evidence_gate | 證據閘門 | PLANNED |
+| C05_llm_grounding | LLM 生成與依據驗證 | PLANNED |
+| C06_agent_orchestration | Agent 流程協調 | PLANNED |
+| C07_output_ticket | 輸出與模擬工單 | PLANNED |
+| C08_evaluation | 評估系統與實驗 | PLANNED |
+| C09_ui | Streamlit 操作介面 | PLANNED |
+
+### C01 交付成果
+
+- 7 份 Markdown 知識庫，共 47 個 Knowledge Chunks。
+- 57 個商店領域術語。
+- 25 題獨立開發資料集。
+- 78 題正式評估資料集。
+- 獨立開發安全測試案例。
+- 自動化資料完整性驗證：8 passed。
+- OpenSpec strict validation：PASS。
+- 資料集已完成人工審查，凍結紀錄見 C01 proposal。
+
+### 執行 C01 自動化測試
+
+Windows PowerShell：
+
+```powershell
+.\.venv\Scripts\python.exe -m pytest tests/test_c01_data.py -v
+```
+
+OpenSpec 規格驗證：
+
+```powershell
+openspec validate C01_knowledge_base --strict
+```
+
 詳細 OpenSpec Changes 見 [openspec/changes/](openspec/changes/)。
 
 ## 技術棧
@@ -179,7 +227,7 @@ shopassist/
 | 排名融合 | RRF | 只依名次，不需訓練 |
 | 生成 / 評審 | OpenAI 相容 API / Anthropic API | 可換模型，開發用離線模擬 |
 | 對話介面 | Streamlit | 內建 chat 元件 |
-| 向量儲存 | FAISS 或 numpy（輕量） | 47 個 chunk，不需複雜向量 DB |
+| 向量儲存 | NumPy（P-05 方案 A） | 47 個 chunk，不需複雜向量 DB |
 
 ## 開發規範
 

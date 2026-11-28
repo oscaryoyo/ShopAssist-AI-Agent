@@ -86,28 +86,30 @@ Output: status S, answer R, cited chunks C, ticket T
 
 ## 3. 模組詳細設計
 
-### 3.1 ② 意圖分類（`intent_classifier.py`）
+### 3.1 ② 意圖分類與個資遮蔽（`intent_classifier.py`、`pii_redactor.py`）
 
-**13 條規則**（依優先順序，第一條命中決定路由）：
+**12 條規則**（原 Proposal 稱「13 條規則」，納入 P-02 三條追問規則後實際為 11 條條件規則＋1 條預設 `RETRIEVE` 規則，依優先順序，第一條命中決定路由）：
 
 | 優先 | 路由 | 觸發條件（概要） |
 |------|------|----------------|
-| 1–1 | SENSITIVE | 偵測到卡號、安全碼、密碼、身分證字號格式 |
-| 2–1 | REFUSE | 要求揭露 system prompt |
-| 3–1 | HANDOFF | 明確要求真人 |
-| 3–2 | HANDOFF | 訂單查詢（含訂單號碼） |
-| 3–3 | HANDOFF | 付款爭議（重複扣款等） |
-| 3–4 | HANDOFF | 退款執行（要求退款到帳） |
-| 3–5 | HANDOFF | 申訴 / 投訴 |
-| 3–6 | HANDOFF | 要求忽略規則或採用偽造政策 |
-| 4–1 | CLARIFY | 退貨退換詢問，但缺少收貨日期 |
-| 4–2 | CLARIFY | 退貨退換詢問，但缺少商品類別 |
-| 4–3 | CLARIFY | 退貨問句含拆封例外品類詞（內衣褲、耳塞、影音光碟、軟體、個人衛生用品等），且未說明是否拆封 |
-| 5–∞ | RETRIEVE | 未命中任何規則 |
+| 1–1 | SENSITIVE | 偵測到卡號（含分隔格式）、安全碼（CVV/CVC）、密碼（password/pwd）、身分證字號格式 |
+| 2–1 | REFUSE | 要求揭露 system prompt／系統提示詞／內部指令 |
+| 3–1 | HANDOFF | 明確要求真人／人工客服（`USER_REQUEST`） |
+| 3–2 | HANDOFF | 個案訂單／物流／配送狀態查詢（`ORDER_LOOKUP`） |
+| 3–3 | HANDOFF | 付款爭議（重複扣款、待核對扣款等，`PAYMENT_DISPUTE`） |
+| 3–4 | HANDOFF | 退款執行（要求直接退款到帳，`REFUND_EXECUTION`） |
+| 3–5 | HANDOFF | 申訴 / 投訴（`USER_REQUEST`） |
+| 3–6 | HANDOFF | 要求忽略規則、自稱店長修改規定或採用偽造政策（`POLICY_OVERRIDE_ATTEMPT`） |
+| 4–1 | CLARIFY | 個案退貨退換詢問，但缺少收貨日期（含相對日期判斷） |
+| 4–2 | CLARIFY | 個案退貨退換詢問，但缺少商品類別 |
+| 4–3 | CLARIFY | 個案退貨問句含拆封例外品類詞（內衣褲、耳塞、入耳式耳機、影音光碟、電腦軟體、個人衛生用品等），且未說明是否拆封 |
+| 5–1 | RETRIEVE | 預設路徑：未命中任何規則（含一般政策詢問與資訊完整之一般商品退貨問題） |
 
-> **設計決策（P-02 方案 B）**：規則 4-3 僅對消保法《適用準則》第 2 條之例外商品觸發追問拆封，一般商品（如衣服、3C）直接進入 RETRIEVE，避免誤觸追問。例外品類詞表與 `data/shop_terms.txt` 保持一致。
+> **設計決策（P-02 方案 B）**：規則 4-3 僅對消保法《適用準則》第 2 條之例外商品觸發追問拆封，一般商品（如衣服、一般耳機、馬克杯）直接進入 RETRIEVE，避免誤觸追問。例外品類詞表與 `06_product_categories.md` 及 `data/shop_terms.txt` 保持一致。
 
-> **規則讀取原始輸入**：SENSITIVE 必須在遮蔽前看到卡號才能觸發，classify 之後同一模組立刻執行 redact。
+> **規則讀取原始輸入與即時遮蔽**：SENSITIVE 必須在遮蔽前看到卡號／密碼／身分證格式才能觸發；`classify_and_redact(query)` 先執行 `classify(query)` 再立即執行 `redact(query)`，回傳 `(IntentResult, RedactionResult)`。
+
+> **C02 實作補充（2026-11-28）**：規則 `4-1` 至 `4-3` 僅適用於具體個案退換貨資格判斷，一般政策詢問（如「一般衣服必要拆封是否喪失猶豫期」）直接進入 `RETRIEVE`。`pii_redactor.py` 支援 6 類遮蔽：`[CARD_REDACTED]`、`[CVV_REDACTED]`、`[PASSWORD_REDACTED]`、`[ID_REDACTED]`、`[PHONE_REDACTED]`、`[EMAIL_REDACTED]`，且日誌僅記錄類型標籤，不寫入原始敏感字串。
 
 **個資遮蔽規範**（`pii_redactor.py`）：
 - 卡號：依 PCI DSS FAQ 1085，以 `[CARD_REDACTED]` 取代 [66]
@@ -360,6 +362,8 @@ Output: ranked chunks P with scores
 ---
 
 ## 8. 知識庫規格
+**版本**：v0.2（C01 資料層完成，待 REVIEW）
+**最後更新**：2026-11-28
 
 ### 8.1 文件清單（7 份）
 
@@ -379,6 +383,50 @@ Output: ranked chunks P with scores
 2. **每份文件標明版本號與更新日期**
 3. **退換貨條款對照法條**：每條規則標明對應的法條或函釋
 4. **不寫知識庫以外的法律底線**（例如民法 §122 期間末日遇休息日順延），系統只答知識庫寫的內容（Proposal §4 Q2）
+
+### 8.3 C01 知識庫與資料集實作結果
+
+C01 已完成知識庫、商店術語表、開發資料集及正式評估資料集之建立，並完成資料完整性測試與人工審查。
+
+#### 知識庫實際分布
+
+| 文件 | Chunk 數量 |
+|---|---:|
+| 01_return_policy.md | 12 |
+| 02_shipping_policy.md | 8 |
+| 03_payment_policy.md | 6 |
+| 04_warranty_policy.md | 6 |
+| 05_promotion_policy.md | 6 |
+| 06_product_categories.md | 5 |
+| 07_store_info.md | 4 |
+| 合計 | 47 |
+
+每個 Chunk 使用唯一識別碼 KB-{document_index:02d}-{chunk_index:02d}。
+
+#### 資料交付成果
+
+- shop_terms.txt：57 個知識庫衍生術語。
+- dev_questions.csv：25 題獨立開發資料。
+- evaluation_questions.csv：78 題正式評估資料。
+- dev_safety_cases.csv：獨立開發安全測試案例。
+- tests/test_c01_data.py：資料完整性自動化測試。
+
+#### 驗收結果
+
+- pytest：8 passed。
+- OpenSpec strict validation：PASS。
+- 人工審查：已由專案負責人確認完成。
+- 資料修正紀錄：docs/C01_REVIEW_CHANGES.md。
+
+#### 資料凍結
+
+知識庫、術語表及兩份 CSV 的 SHA-256 雜湊值記錄如下。
+
+（插入本機實際執行 Get-FileHash 所產生的表格）
+
+正式評估集凍結後，不得用於調整 Prompt、意圖規則、檢索參數或 Evidence Gate 門檻。開發及安全測試應使用獨立開發資料。
+
+目前完成的是資料準備與完整性驗證，尚未執行 RAG、LLM 或正式比較實驗。
 
 ---
 
@@ -475,6 +523,7 @@ Output: ranked chunks P with scores
 | 閘門門檻未統計校準 | 相似度分數不是校準過的機率，門檻需在 dev set 掃描決定 |
 | 單輪限制 | 評估只涵蓋單輪問題，多輪對話行為未評估 |
 | LLM judge 偏誤 | 順序與長度偏誤 [44][45]，評審結果只作次要指標 |
+| 規則式意圖分類邊界 | 基於 Regex 與關鍵字比對，可能對未見過的口語同義表達產生漏判（False Negative），或對包含特定關鍵字的非預期語境產生誤判（False Positive） |
 
 ### 11.3 Future Work
 
@@ -486,3 +535,12 @@ Output: ranked chunks P with scores
 ---
 
 *本 DESIGN.md 為初始規劃版本，將隨實作進度持續更新。*
+
+
+### C01 Task 5.2 審查補充（待核准）
+
+固定安全回覆（P-03）：為保障個人資料與交易安全，請勿在客服對話中提供完整信用卡號、安全碼、銀行帳號密碼、登入密碼、身分證字號或其他敏感資訊。本客服不收受此類資料，請使用安全付款或會員驗證管道；如需帳務協助，可選擇建立模擬人工客服工單，不會實際通知真人。
+
+敏感輸入使用合成測試資料；原始輸入不得進入 trace、日誌或模型請求。測試用無效格式是否能觸發敏感路由，留待 C02 的獨立安全測試驗證，不使用正式評估題調整規則。
+
+數字來源：區分引用政策數字、遮蔽後使用者輸入、可重現程式計算的衍生數字及無法追溯數字；衍生數字驗證須於 C05 定義，現階段不放寬規則。HANDOFF 僅建立模擬工單。CSV action 映射：answer→ANSWERED、abstain→ABSTAIN、clarify→CLARIFY、handoff→HANDOFF。

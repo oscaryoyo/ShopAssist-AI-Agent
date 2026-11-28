@@ -42,7 +42,7 @@ ShopAssist 是一個以程式控制處置、具備來源依據檢查與人工轉
 
 ```
 ① app/streamlit_app.py         Streamlit 對話介面
-② src/intent_classifier.py     意圖分類（13 條規則，依優先順序）
+② src/intent_classifier.py     意圖分類（12 條規則，依優先順序）
    src/pii_redactor.py          個資遮蔽（PCI DSS + 個資法）
 ③ src/agent.py                 Planner（Algorithm 1，唯一決定處置）
 ④ src/retriever.py             BM25 + BGE-small-zh-v1.5 + RRF，Top-5
@@ -70,10 +70,10 @@ ShopAssist 是一個以程式控制處置、具備來源依據檢查與人工轉
 | Change | 標題 | 狀態 | 依賴 |
 |--------|------|------|------|
 | C00 | 專案規劃與初始化 | ✅ REVIEW | — |
-| C01 | 知識庫 + 評估資料集 | 🔜 NEXT（待使用者核准開始） | C00 |
-| C02 | 意圖分類 + 個資遮蔽 | 📋 PLANNED | C01 |
-| C03 | 混合檢索（BM25+Dense+RRF） | 📋 PLANNED | C01 |
-| C04 | 證據閘門 | 📋 PLANNED | C03 |
+| C01 | 知識庫 + 評估資料集 | ✅ REVIEW | C00 |
+| C02 | 意圖分類 + 個資遮蔽 | ✅ REVIEW | C01 |
+| C03 | 混合檢索（BM25+Dense+RRF） | ✅ ARCHIVED | C01 |
+| C04 | 證據閘門 | 🔜 NEXT | C03 |
 | C05 | LLM 介面 + 依據檢查 | 📋 PLANNED | C04 |
 | C06 | Agent 協調（Algorithm 1） | 📋 PLANNED | C02、C05 |
 | C07 | 輸出 + 模擬工單 | 📋 PLANNED | C06 |
