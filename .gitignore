@@ -1,0 +1,31 @@
+# Python cache
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Virtual environment
+.venv/
+venv/
+
+# API keys and secrets
+.env
+.env.*
+!.env.example
+
+# Streamlit secrets
+.streamlit/secrets.toml
+
+# IDE and temporary files
+.vscode/
+.idea/
+*.tmp
+
+# Generated data
+data/vectors.npy
+
+# Logs
+*.log
+
+# OS files
+.DS_Store
+Thumbs.db

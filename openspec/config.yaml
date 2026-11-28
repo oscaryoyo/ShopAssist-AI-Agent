@@ -1,0 +1,58 @@
+schema: spec-driven
+
+context: |
+  ShopAssist 是一個以程式控制處置、具備來源依據檢查與人工轉接機制的繁體中文電商客服 AI Agent。
+  示範商店為虛構的台灣網路商店，知識庫依消保法撰寫。
+
+  開發原則：
+  - 優先遵循原始 Proposal，不得擅自改變研究方向
+  - 採用模組化、低耦合、可測試的 Python 架構
+  - 所有重要設計決策必須有理由
+  - 不要為了讓測試通過而修改標準答案
+  - 不得捏造實驗結果、引用來源或測試結果
+  - 不得將 API Key 或敏感資訊提交至 Git
+  - 不得直接執行真實退款、付款或修改訂單
+  - 每個功能必須具有明確的驗收條件
+
+  架構編號對照（Proposal §5）：
+  ① User/Application Scenario — Streamlit 對話介面
+  ② Query/Input — 意圖分類 + 個資遮蔽（13 條規則）
+  ③ Planner & Reasoning Agent — Algorithm 1 路由協調
+  ④ Data Acquisition/Retrieval — BM25 + dense + RRF，Top-5
+  ⑤ Analytics Engine — 分數閘門 + 充分性閘門
+  ⑥ Domain Knowledge Integration — 領域規則 prompt + <<ANSWER_META>>
+  ⑦ Decision/Recommendation — 引用有效 + 數字依據檢查
+  ⑧ Output & Interaction — 回覆 + 模擬工單
+
+  四種處置代碼：ANSWERED、ABSTAIN、CLARIFY、HANDOFF
+
+  實驗版本代號：A_llm_only、B_rag_basic、C_shopassist
+
+  說明使用繁體中文；程式命名使用英文。
+
+rules:
+  proposal:
+    - 所有說明使用繁體中文
+    - 每個模組必須標明對應的架構編號
+    - 不得捏造技術細節或實驗結果
+  design:
+    - 設計決策必須說明理由並引用 Proposal 段落
+    - 保留 Algorithm 1 的行號對照
+  tasks:
+    - 每個 Task 最多對應一個架構模組
+    - 必須包含驗收條件（Acceptance Criteria）
+    - 每個 Task 預估不超過 4 小時開發工時
+    - 標明依賴的前置 Task
+
+operations:
+  apply:
+    guidance:
+      - 實作前確認對應的 Change 規格已凍結
+      - 不得修改 data/evaluation_questions.csv 內容以通過測試
+      - 每個模組需有對應的單元測試
+      - 敏感資料（API Key）必須透過環境變數傳入，不得寫入程式碼
+  archive:
+    guidance:
+      - 歸檔前確認所有驗收條件已通過
+      - 在 DESIGN.md Results 區段記錄實驗結果
+      - 更新 README.md 的功能狀態
