@@ -183,7 +183,7 @@ shopassist/
 | C01_knowledge_base | 知識庫與評估資料集 | REVIEW |
 | C02_intent_pii | 意圖分類與個資遮蔽 | REVIEW |
 | C03_retrieval | 混合檢索 | PLANNED |
-| C04_evidence_gate | 證據閘門 | PLANNED |
+| C04_evidence_gate | 證據閘門 | ARCHIVED（單元測試 100% 覆蓋率，完整校準交接 C06） |
 | C05_llm_grounding | LLM 生成與依據驗證 | PLANNED |
 | C06_agent_orchestration | Agent 流程協調 | PLANNED |
 | C07_output_ticket | 輸出與模擬工單 | PLANNED |

@@ -73,8 +73,8 @@ ShopAssist 是一個以程式控制處置、具備來源依據檢查與人工轉
 | C01 | 知識庫 + 評估資料集 | ✅ REVIEW | C00 |
 | C02 | 意圖分類 + 個資遮蔽 | ✅ REVIEW | C01 |
 | C03 | 混合檢索（BM25+Dense+RRF） | ✅ ARCHIVED | C01 |
-| C04 | 證據閘門 | 🔜 NEXT | C03 |
-| C05 | LLM 介面 + 依據檢查 | 📋 PLANNED | C04 |
+| C04 | 證據閘門 | ✅ ARCHIVED | C03 |
+| C05 | LLM 介面 + 依據檢查 | 🔜 NEXT | C04 |
 | C06 | Agent 協調（Algorithm 1） | 📋 PLANNED | C02、C05 |
 | C07 | 輸出 + 模擬工單 | 📋 PLANNED | C06 |
 | C08 | 評估流程 + 消融實驗 | 📋 PLANNED | C06、C07 |
@@ -119,7 +119,7 @@ dense_threshold_high = 0.60   # dense_top ≥ 此值 → 通過
 dense_threshold_low  = 0.55   # 配合 coverage ≥ 0.4 → 通過
 coverage_threshold   = 0.40
 ```
-（Proposal §5.⑤ p.31；待確認 P-01）
+（Proposal §5.⑤ p.31；P-01 初始值，C04 已完成 dev set Gate-level 初步掃描；**完整 Pipeline 校準與最終門檻凍結延後至 C06 整合後、C08 正式評估前完成**，並於 C06 處理 Retrieval 例外/BM25 降級及空檢索拒答、追蹤 D001/D014/D015/D016 後續表現）
 
 ---
 

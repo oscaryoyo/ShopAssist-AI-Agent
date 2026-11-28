@@ -175,6 +175,10 @@ else:
 
 **設計依據**：加入 RAG 後強模型在 context 不足時仍傾向回答 [12]，分數閘門只擋明顯無關的問題，主題相關但缺少細節的問題交給充分性閘門。
 
+**C04 實作與初步校準狀態**：
+- `src/evidence_gate.py` 實作 `score_gate`（初始門檻 `0.60 / 0.55 / 0.40`，`dense_top` 範圍 `[-1.0, 1.0]`，`dense_top=None` 含 Dense 不可用與 BM25-only）與 `sufficiency_gate`（僅接受嚴格布林 `meta.get("can_answer") is True`）。
+- `scripts/calibrate_evidence_gate.py` 限定以官方 `data/dev_questions.csv` 執行 Score Gate 層級掃描（快取含題目、檢索設定與知識庫 SHA-256 指紋驗證，共 1,365 組有效門檻），產出 `docs/calibration/c04_gate_sweep.json` 與 `docs/calibration/c04_tradeoff_curve.svg`；`HANDOFF`（4 題）與 `CLARIFY`（2 題）因不屬一般 KB 回答／拒答二元評估範圍而排除於分母（Algorithm 1 本身不變）。初始門檻初步誤放行率 33.33%（2/6，D014/D015）、初步錯誤拒答率 0.00%（0/13）；Pareto 前緣每組指標僅保留首個代表性門檻，尚未選定最終門檻。完整 Pipeline 校準與最終門檻凍結須於 C06 整合後、C08 正式評估前完成。
+
 ### 3.4 ⑥ Domain Knowledge Integration（`llm_provider.py`）
 
 **System Prompt 領域規則**：

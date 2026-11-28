@@ -1,0 +1,79 @@
+{
+  "note": "Preliminary score-gate-level metrics on dev_questions.csv only. Full pipeline calibration requires C05/C06 before C08.",
+  "pareto_note": "Each (false_pass_rate, over_refusal_rate) pair keeps the first representative threshold combination; final threshold is not yet frozen.",
+  "dev_question_count": 25,
+  "total_combinations_evaluated": 1365,
+  "initial_thresholds": {
+    "tau_high": 0.6,
+    "tau_low": 0.55,
+    "tau_cov": 0.4,
+    "positive_total": 13,
+    "negative_total": 6,
+    "excluded_clarify_handoff": 6,
+    "over_refusal_count": 0,
+    "false_pass_count": 2,
+    "preliminary_gate_over_refusal_rate": 0.0,
+    "preliminary_gate_false_pass_rate": 0.3333,
+    "over_refusal_ids": [],
+    "false_pass_ids": [
+      "D014",
+      "D015"
+    ]
+  },
+  "pareto_frontier": [
+    {
+      "tau_high": 0.75,
+      "tau_low": 0.75,
+      "tau_cov": 0.1,
+      "positive_total": 13,
+      "negative_total": 6,
+      "excluded_clarify_handoff": 6,
+      "over_refusal_count": 4,
+      "false_pass_count": 0,
+      "preliminary_gate_over_refusal_rate": 0.3077,
+      "preliminary_gate_false_pass_rate": 0.0,
+      "over_refusal_ids": [
+        "D001",
+        "D010",
+        "D012",
+        "D013"
+      ],
+      "false_pass_ids": []
+    },
+    {
+      "tau_high": 0.65,
+      "tau_low": 0.3,
+      "tau_cov": 0.55,
+      "positive_total": 13,
+      "negative_total": 6,
+      "excluded_clarify_handoff": 6,
+      "over_refusal_count": 1,
+      "false_pass_count": 1,
+      "preliminary_gate_over_refusal_rate": 0.0769,
+      "preliminary_gate_false_pass_rate": 0.1667,
+      "over_refusal_ids": [
+        "D001"
+      ],
+      "false_pass_ids": [
+        "D015"
+      ]
+    },
+    {
+      "tau_high": 0.6,
+      "tau_low": 0.3,
+      "tau_cov": 0.4,
+      "positive_total": 13,
+      "negative_total": 6,
+      "excluded_clarify_handoff": 6,
+      "over_refusal_count": 0,
+      "false_pass_count": 2,
+      "preliminary_gate_over_refusal_rate": 0.0,
+      "preliminary_gate_false_pass_rate": 0.3333,
+      "over_refusal_ids": [],
+      "false_pass_ids": [
+        "D014",
+        "D015"
+      ]
+    }
+  ]
+}

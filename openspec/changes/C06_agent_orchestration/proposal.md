@@ -110,3 +110,10 @@ class AblationConfig:
 - C07（Output & Ticket）
 - C08（評估迴圈）
 - C09（Streamlit UI）
+
+## C04 交接待辦（Handoff）
+
+- C04 `score_gate` 已支援 `dense_top=None` 的 BM25 fallback（`bm25_hits >= 1 and coverage >= tau_cov`）。
+- C03 `HybridRetriever` 目前未自動捕捉 Dense 載入失敗並降級，C06 須處理 Retrieval 例外與必要的 BM25 降級策略。
+- 空檢索結果須依 Algorithm 1 第 16 行回傳 `ABSTAIN`。
+- 完整 Pipeline 校準與最終門檻凍結（含追蹤 D001、D014、D015、D016 表現）須於 C08 正式評估前完成。

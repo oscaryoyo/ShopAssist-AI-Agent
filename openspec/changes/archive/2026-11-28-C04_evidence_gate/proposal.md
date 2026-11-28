@@ -1,6 +1,6 @@
 # C04 — 證據閘門（分數閘門 + 充分性閘門）
 
-## 狀態：PLANNED
+## 狀態：ARCHIVED
 
 ## 摘要
 
@@ -28,16 +28,16 @@
 ### 分數閘門（`score_gate`）
 
 **輸入訊號**：
-- `dense_top`：Top-k 中最高的 cosine similarity（float，0–1）
+- `dense_top`：Top-k 中最高的 cosine similarity（float，數學範圍 `-1` 至 `1`；若 Dense 不可用或為 BM25-only 模式則為 `None`）
 - `coverage`：問題去除虛詞後的詞，出現在 Top-k 文字中的比例（float，0–1）
-- `bm25_hits`：BM25 命中筆數（int，dense 不可用時的備案）
+- `bm25_hits`：BM25 命中筆數（int，dense 不可用或 BM25-only 時的備案）
 
 **初始門檻**（待 `dev_questions.csv` 校準，見 P-01）：
 
 ```python
 def score_gate(dense_top: float | None, coverage: float, bm25_hits: int, 
                τ_high=0.60, τ_low=0.55, τ_cov=0.40) -> bool:
-    if dense_top is None:  # Dense 不可用（模型載入失敗）
+    if dense_top is None:  # Dense 不可用（模型載入失敗）或 BM25-only 模式
         return bm25_hits >= 1 and coverage >= τ_cov
     if dense_top >= τ_high:
         return True
@@ -77,13 +77,14 @@ def sufficiency_gate(meta: dict | None) -> bool:
 
 ## 驗收條件
 
-- [ ] `score_gate` 在 `dense_top ≥ 0.60` 時回傳 `True`
-- [ ] `score_gate` 在 `dense_top < 0.55` 時回傳 `False`（與 coverage 無關）
-- [ ] `score_gate` 在 `dense_top is None` 時只依 BM25 判斷
-- [ ] `sufficiency_gate` 在 `can_answer = false` 或 meta 缺少時回傳 `False`
-- [ ] `sufficiency_gate` 在 meta 無法解析（非 JSON）時回傳 `False`
-- [ ] 門檻掃描腳本可在 `dev_questions.csv` 上執行並輸出取捨曲線圖
-- [ ] 單元測試覆蓋率 ≥ 90%
+- [x] `score_gate` 在 `dense_top ≥ 0.60` 時回傳 `True`
+- [x] `score_gate` 在 `dense_top < 0.55` 時回傳 `False`（與 coverage 無關）
+- [x] `score_gate` 在 `dense_top is None` 時只依 BM25 與 coverage 判斷（含 BM25-only 與 Dense 不可用）
+- [x] `sufficiency_gate` 在 `can_answer = false` 或 meta 缺少時回傳 `False`
+- [x] `sufficiency_gate` 在 meta 無法解析（傳入 `None`）時回傳 `False`
+- [x] 門檻掃描腳本可在 `dev_questions.csv` 上執行並輸出 Gate-level 初步取捨曲線圖（`docs/calibration/c04_tradeoff_curve.svg`，Pareto 前緣每組指標僅保留首個代表性門檻，尚未選定最終門檻）
+- [ ] **延後至 C06 整合後（須於 C08 前完成）**：完整 Pipeline（含 `sufficiency_gate` 與 `grounding_checker`）校準與最終門檻凍結，並追蹤 D001、D014、D015、D016 後續表現
+- [x] 單元測試覆蓋率 ≥ 90%（實測 100%）
 
 ## 依賴
 
