@@ -29,3 +29,9 @@ data/vectors.npy
 # OS files
 .DS_Store
 Thumbs.db
+
+.coverage
+.coverage.*
+htmlcov/
+.pytest_cache/
+__pycache__/

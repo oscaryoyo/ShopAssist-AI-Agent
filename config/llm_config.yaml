@@ -1,0 +1,19 @@
+# LLM Provider 設定（C05）
+# API Key 請透過環境變數傳入，不寫入本檔案
+# OPENAI_API_KEY / ANTHROPIC_API_KEY
+
+provider: "mock"           # mock | openai_compatible | anthropic
+model: ""                  # 型號於 M5 前確認（P-06）
+
+openai_compatible:
+  endpoint: ""             # 例：https://integrate.api.nvidia.com/v1
+  model: ""                # 例：meta/llama-3.1-70b-instruct
+  timeout: 30
+  max_tokens: 1024
+  temperature: 0.1
+
+anthropic:
+  model: ""                # 例：claude-3-5-haiku-20241022
+  timeout: 30
+  max_tokens: 1024
+  temperature: 0.1

@@ -1,6 +1,6 @@
 # C05 — LLM 介面 + 依據檢查
 
-## 狀態：PLANNED
+## 狀態：REVIEW
 
 ## 摘要
 
@@ -92,7 +92,7 @@ def parse_answer_meta(text: str) -> tuple[str, dict | None]:
         return text, None
 ```
 
-> **待確認 P-08**：解析失敗率的可接受上限（實作前先以 dev set 確認解析率 ≥ 95%）
+> **P-08 已確認（方案 B）**：剝除 code fence + 提取最後平衡 JSON；dev set 解析成功率 ≥ 95%；失敗 → ABSTAIN。**真實模型解析率驗證（≥ 95%）與真實 API 整合測試延後至 C01–C09 完成後執行**（不阻礙 C05 REVIEW 與 C06–C09 開發；C06–C09 預設透過統一介面使用 `MockLLMProvider`，Mock 與真實 API 測試分開記錄）。
 
 ### 依據檢查（Grounding Checker）
 
@@ -129,15 +129,15 @@ def check_number_grounding(answer: str, citations: list[str],
 
 ## 驗收條件
 
-- [ ] `MockLLMProvider` 可在不呼叫真實 API 的情況下執行測試
-- [ ] `parse_answer_meta` 正確解析合法 JSON，非法 JSON 回傳 (answer, None)
-- [ ] `check_citation_validity` 在所有引用都在 Top-k 時回傳 True
-- [ ] `check_citation_validity` 在任一引用不在 Top-k 時回傳 False
-- [ ] `check_number_grounding` 在阿拉伯數字和中文數字（七、十五）都能正確提取
-- [ ] `check_number_grounding` 在數字來自 Q' 時（一般 ANSWERED）回傳 True
-- [ ] `check_number_grounding` 在數字來自 Q' 時（轉接前說明，allowed_sources=""）回傳 False
-- [ ] API Key 只從環境變數讀取，不能寫入程式碼或 git 紀錄
-- [ ] 單元測試覆蓋率 ≥ 90%
+- [x] `MockLLMProvider` 可在不呼叫真實 API 的情況下執行測試
+- [x] `parse_answer_meta` 正確解析合法 JSON，非法 JSON 回傳 (answer, None)
+- [x] `check_citation_validity` 在所有引用都在 Top-k 時回傳 True
+- [x] `check_citation_validity` 在任一引用不在 Top-k 時回傳 False
+- [x] `check_number_grounding` 在阿拉伯數字和中文數字（七、十五）都能正確提取
+- [x] `check_number_grounding` 在數字來自 Q' 時（一般 ANSWERED）回傳 True
+- [x] `check_number_grounding` 在數字來自 Q' 時（轉接前說明，allowed_sources=""）回傳 False
+- [x] API Key 只從環境變數讀取，不能寫入程式碼或 git 紀錄
+- [x] 單元測試覆蓋率 ≥ 90%（llm_provider: 94%，grounding_checker: 100%）
 
 ## 依賴
 

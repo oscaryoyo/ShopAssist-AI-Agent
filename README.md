@@ -4,7 +4,7 @@
 
 ShopAssist 只依示範商店的知識庫回答、證據不足就拒答、缺少顧客資訊就追問、需要人工權限就轉接真人，示範商店為虛構的台灣網路商店。
 
-**目前開發階段：C02 Intent Classification & PII Redaction 已完成規則實作與單元測試（85 passed，覆蓋率 100%），進入 REVIEW；下一階段為 C03 Hybrid Retrieval。**
+**目前開發階段：C05 LLM Provider & Grounding Checker 已完成實作與單元測試（88 passed，llm_provider 94%、grounding_checker 100%），進入 REVIEW；下一階段為 C06 Agent Orchestration（Algorithm 1）。**
 
 ---
 
@@ -184,7 +184,7 @@ shopassist/
 | C02_intent_pii | 意圖分類與個資遮蔽 | REVIEW |
 | C03_retrieval | 混合檢索 | PLANNED |
 | C04_evidence_gate | 證據閘門 | ARCHIVED（單元測試 100% 覆蓋率，完整校準交接 C06） |
-| C05_llm_grounding | LLM 生成與依據驗證 | PLANNED |
+| C05_llm_grounding | LLM 生成與依據驗證 | REVIEW（88 tests passed，coverage 94%/100%） |
 | C06_agent_orchestration | Agent 流程協調 | PLANNED |
 | C07_output_ticket | 輸出與模擬工單 | PLANNED |
 | C08_evaluation | 評估系統與實驗 | PLANNED |

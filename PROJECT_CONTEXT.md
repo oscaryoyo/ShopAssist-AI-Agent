@@ -3,7 +3,7 @@
 > **用途**：AI 工具在每次對話開始時優先讀取本文件，以還原專案上下文。
 > 比讀取完整 Proposal 更高效。若需查證，原始出處已標明章節。
 >
-> **最後更新**：2026-11-26（規劃階段完成）
+> **最後更新**：2026-11-28（C05 LLM Provider & Grounding Checker 完成）
 
 ---
 
@@ -74,8 +74,8 @@ ShopAssist 是一個以程式控制處置、具備來源依據檢查與人工轉
 | C02 | 意圖分類 + 個資遮蔽 | ✅ REVIEW | C01 |
 | C03 | 混合檢索（BM25+Dense+RRF） | ✅ ARCHIVED | C01 |
 | C04 | 證據閘門 | ✅ ARCHIVED | C03 |
-| C05 | LLM 介面 + 依據檢查 | 🔜 NEXT | C04 |
-| C06 | Agent 協調（Algorithm 1） | 📋 PLANNED | C02、C05 |
+| C05 | LLM 介面 + 依據檢查 | ✅ REVIEW | C04 |
+| C06 | Agent 協調（Algorithm 1） | 🔜 NEXT | C02、C05 |
 | C07 | 輸出 + 模擬工單 | 📋 PLANNED | C06 |
 | C08 | 評估流程 + 消融實驗 | 📋 PLANNED | C06、C07 |
 | C09 | Streamlit 對話介面 | 📋 PLANNED | C07 |
@@ -149,7 +149,7 @@ POLICY_OVERRIDE_ATTEMPT 要求忽略規則
 | P-05 | 向量儲存 FAISS vs. numpy | 方案 A：`numpy` 精確餘弦相似度，包裝為 `VectorIndex` 介面 | C03 | ✅ Accepted |
 | P-06 | 評審模型選擇 | 方案 A：固定成對異家族組合，具體型號於 M5 前確認 | C08 | ✅ Accepted（型號延後） |
 | P-07 | Streamlit session 管理 | 方案 B：UI 層輕量 `pending_clarify_query`，核心 Agent 單輪無狀態 | C09 | ✅ Accepted |
-| P-08 | `<<ANSWER_META>>` 解析容錯與解析成功率門檻 | 方案 B：剝除 code fence + 提取最後平衡 JSON；dev set 解析成功率 ≥ 95%；失敗 → ABSTAIN | C05、C08 | ✅ Accepted |
+| P-08 | `<<ANSWER_META>>` 解析容錯與解析成功率門檻 | 方案 B：剝除 code fence + 提取最後平衡 JSON；dev set 解析成功率 ≥ 95%；失敗 → ABSTAIN（**真實模型驗證延後至 C01–C09 完成後，C06–C09 預設使用 `MockLLMProvider`**） | C05、C08 | ✅ Accepted |
 
 ---
 
