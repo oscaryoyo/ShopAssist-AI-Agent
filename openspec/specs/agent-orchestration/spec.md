@@ -2,7 +2,7 @@
 
 ## Purpose
 
-TBD - created by archiving change C06_agent_orchestration. Update Purpose after archive.
+Programmatic workflow orchestration for ShopAssist (`ShopAssistAgent`, Algorithm 1), coordinating intent classification, PII redaction, hybrid retrieval with BM25 fallback, evidence gates, LLM generation, grounding checks, and TicketStore dependency injection across experimental variants and ablation settings.
 
 ## Requirements
 

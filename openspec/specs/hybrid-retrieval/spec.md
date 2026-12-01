@@ -2,7 +2,7 @@
 
 ## Purpose
 
-TBD - created by archiving change C03_retrieval. Update Purpose after archive.
+Hybrid knowledge base retrieval for ShopAssist, loading and chunking Markdown policy documents, tokenizing Traditional Chinese queries with domain terms and number normalization, and supporting `hybrid` (BM25 + dense with RRF `k=60`), `bm25`, and `dense` retrieval modes.
 
 ## Requirements
 
