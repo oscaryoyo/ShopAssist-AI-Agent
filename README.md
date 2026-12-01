@@ -4,7 +4,7 @@
 
 ShopAssist 只依示範商店的知識庫回答、證據不足就拒答、缺少顧客資訊就追問、需要人工權限就轉接真人，示範商店為虛構的台灣網路商店。
 
-**目前開發階段：C06 Agent Orchestration（Algorithm 1）已完成實作與整合測試（51 passed，全專案 Regression 260 passed，agent 91%、config 67%），進入 REVIEW；下一階段為 C07 Output & Ticket Store。**
+**目前開發階段：C07 Output & Ticket Store 已完成實作與測試（C07 30 passed，全專案 Regression 296 passed，ticket_store 99%、output_formatter 96%），進入 REVIEW；下一階段為 C08 Evaluation。**
 
 ---
 
@@ -85,6 +85,7 @@ shopassist/
 │   ├── llm_provider.py          # ⑥ LLM 介面（OpenAI 相容 / Anthropic / 離線模擬）
 │   ├── grounding_checker.py     # ⑦ 引用有效 + 數字依據檢查
 │   ├── ticket_store.py          # ⑧ 模擬工單（JSONL）
+│   ├── output_formatter.py      # ⑧ 統一顧客回覆格式化
 │   └── utils/
 │       ├── text_utils.py        # 中文數字轉換、jieba 斷詞
 │       └── config.py            # 設定載入
@@ -185,9 +186,9 @@ shopassist/
 | C03_retrieval | 混合檢索 | ARCHIVED |
 | C04_evidence_gate | 證據閘門 | ARCHIVED（單元測試 100% 覆蓋率，完整校準交接 C06） |
 | C05_llm_grounding | LLM 生成與依據驗證 | ARCHIVED（88 tests passed，coverage 94%/100%） |
-| C06_agent_orchestration | Agent 流程協調 | REVIEW（51 integration tests passed，agent 91% / config 67%） |
-| C07_output_ticket | 輸出與模擬工單 | NEXT |
-| C08_evaluation | 評估系統與實驗 | PLANNED |
+| C06_agent_orchestration | Agent 流程協調 | ARCHIVED（57 integration tests passed，agent 92% / config 67%） |
+| C07_output_ticket | 輸出與模擬工單 | REVIEW（30 tests passed，ticket_store 99% / output_formatter 96%） |
+| C08_evaluation | 評估系統與實驗 | NEXT |
 | C09_ui | Streamlit 操作介面 | PLANNED |
 
 ### C01 交付成果

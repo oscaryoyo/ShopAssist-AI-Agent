@@ -267,21 +267,26 @@ else:
 - 數字存在不代表語意正確
 - 使用者輸入的數字（Q'）不保證是有效商店政策數字
 
-### 3.6 ⑧ Output & Interaction（`ticket_store.py`）
+### 3.6 ⑧ Output & Interaction（`ticket_store.py`、`output_formatter.py`）
 
-**工單格式（JSONL）**：
+**工單格式（JSONL，預設 `data/tickets.jsonl`）**：
 ```json
 {
-  "ticket_id": "TKT-20261126-001",
-  "created_at": "2026-11-26T11:00:00+08:00",
+  "ticket_id": "TKT-20261201-001",
+  "created_at": "2026-12-01T09:45:00+08:00",
   "status": "SIMULATED_PENDING",
   "reason_code": "REFUND_EXECUTION",
-  "redacted_query": "我的訂單 [ORDER_REDACTED] 商品壞了，我要退款",
-  "summary": "REFUND_EXECUTION: 顧客要求退款執行，訂單查詢",
+  "redacted_query": "[OMITTED_FOR_PII_MINIMIZATION]",
+  "summary": "REFUND_EXECUTION: 退款執行",
   "retrieved_chunks": ["KB-02-03", "KB-02-04"],
-  "note": "依消保法第19條，七日內可無理由退貨，建議客服確認收貨日期"
+  "note": ""
 }
 ```
+
+- **C07 實作補充（D-C07-01 方案 B+ / D-C07-02 / D-C07-03）**：
+  - `TicketStore` 實作 `TicketStoreProtocol`，以 UTF-8 JSONL 單程序循序附加至 `data/tickets.jsonl`（已加入 `.gitignore`），同日 `ticket_id` 使用台灣時區（`+08:00`）掃描最大序號確保重啟不重複，並處理結尾缺換行與損毀行。
+  - 嚴格個資最少化：`store_redacted_query` 預設 `False`（寫入 `[OMITTED_FOR_PII_MINIMIZATION]`），`summary` 使用六種 `reason_code` 固定結構化標籤，`note` 預設持久化為 `""`，`retrieved_chunks` 僅保留合法 `KB-XX-XX` 識別碼；日誌不記錄自由文字、損毀行原文或完整 Exception Message。
+  - `src/output_formatter.py` 提供 `FormattedOutput`、`format_response()`、`format_reply_text()`，依四種處置產生顧客可見回覆並隔離內部 `trace`；`HANDOFF` 必含「模擬轉接，未通知任何真人客服。」且於 `ticket=None` 時區分建單失敗與未取得編號，絕不聲稱成功。
 
 **工單原因代碼**：
 
@@ -560,6 +565,7 @@ C01 已完成知識庫、商店術語表、開發資料集及正式評估資料�
 | 單輪限制 | 評估只涵蓋單輪問題，多輪對話行為未評估 |
 | LLM judge 偏誤 | 順序與長度偏誤 [44][45]，評審結果只作次要指標 |
 | 規則式意圖分類邊界 | 基於 Regex 與關鍵字比對，可能對未見過的口語同義表達產生漏判（False Negative），或對包含特定關鍵字的非預期語境產生誤判（False Positive） |
+| Regex 個資遮蔽範圍限制 | C02 `pii_redactor.py` 僅涵蓋 Email、卡號、CVV、密碼、身分證與 `09xx` 手機，無法可靠辨識人名、地址與市話；C07 工單持久化層透過 D-C07-01 方案 B+ 預設省略自由文字落盤（不宣稱全系統可辨識所有個資） |
 
 ### 11.3 Future Work
 

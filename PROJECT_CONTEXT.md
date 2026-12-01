@@ -3,7 +3,7 @@
 > **用途**：AI 工具在每次對話開始時優先讀取本文件，以還原專案上下文。
 > 比讀取完整 Proposal 更高效。若需查證，原始出處已標明章節。
 >
-> **最後更新**：2026-11-30（C06 Agent Orchestration 完成實作與整合測試，進入 REVIEW）
+> **最後更新**：2026-12-01（C07 Output & Ticket Store 完成實作與測試，進入 REVIEW）
 
 ---
 
@@ -75,9 +75,9 @@ ShopAssist 是一個以程式控制處置、具備來源依據檢查與人工轉
 | C03 | 混合檢索（BM25+Dense+RRF） | ✅ ARCHIVED | C01 |
 | C04 | 證據閘門 | ✅ ARCHIVED | C03 |
 | C05 | LLM 介面 + 依據檢查 | ✅ ARCHIVED | C04 |
-| C06 | Agent 協調（Algorithm 1） | ✅ REVIEW | C02、C05 |
-| C07 | 輸出 + 模擬工單 | 🔜 NEXT | C06 |
-| C08 | 評估流程 + 消融實驗 | 📋 PLANNED | C06、C07 |
+| C06 | Agent 協調（Algorithm 1） | ✅ ARCHIVED | C02、C05 |
+| C07 | 輸出 + 模擬工單 | ✅ REVIEW | C06 |
+| C08 | 評估流程 + 消融實驗 | 🔜 NEXT | C06、C07 |
 | C09 | Streamlit 對話介面 | 📋 PLANNED | C07 |
 
 ---
