@@ -3,8 +3,8 @@
 > 本文件記錄 ShopAssist 的詳細技術設計、模組介面、資料格式與實驗結果。
 > 設計決策均附理由，並引用 Proposal 相應段落。
 
-**版本**：v0.2（C01–C06 已實作，C06 待 REVIEW）
-**最後更新**：2026-11-30
+**版本**：v0.3（C01–C07 已完成並歸檔，C08 進入 REVIEW）
+**最後更新**：2026-12-01
 
 ---
 
@@ -365,6 +365,8 @@ Output: per-question results R, aggregate metrics M
 07  save(R, M, run_id=f"{V}_{timestamp}")
 08  return R, M
 ```
+
+- **C08 實作補充（REVIEW）**：已實作 `evaluation/runner.py`、`evaluation/metrics.py`、`evaluation/judge.py`、`evaluation/ablation.py`。評估直接使用原始 `AgentResponse` 並於 `run_evaluation()` 內整合 `BaseJudge`/`MockJudge`（`MockJudge` 之 `has_unsupported_claim` 僅為測試替身），`key_facts_support_rate` 依最新版 P-03 以 `N=37` 中實際 `ANSWERED` 題數為分母（另報 `key_facts_support_rate_all_eligible`）；每個 Run 隔離 `TicketStore` 並採欄位 allowlist 保存 JSONL/CSV/`run_meta.json`（含程式碼指紋與 Mock 模式保護）；現有 `LLMProvider.generate()` 未回傳 Token 用量故記為 `N/A`，`HANDOFF` 路徑之 `note` 生成不受 `use_sufficiency_gate`/`use_grounding_check` 關閉影響。BM25+Mock 整合測試僅驗證流程，真實 Hybrid/API 實驗與 §10 結果延後至 C01–C09 完成後執行。
 
 ---
 

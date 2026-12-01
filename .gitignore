@@ -23,6 +23,7 @@ venv/
 # Generated data
 data/vectors.npy
 data/tickets.jsonl
+results/
 
 # Logs
 *.log
