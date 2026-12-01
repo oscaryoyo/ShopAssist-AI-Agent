@@ -4,7 +4,7 @@
 
 ShopAssist 只依示範商店的知識庫回答、證據不足就拒答、缺少顧客資訊就追問、需要人工權限就轉接真人，示範商店為虛構的台灣網路商店。
 
-**目前開發階段：C05 LLM Provider & Grounding Checker 已完成實作與單元測試（88 passed，llm_provider 94%、grounding_checker 100%），進入 REVIEW；下一階段為 C06 Agent Orchestration（Algorithm 1）。**
+**目前開發階段：C06 Agent Orchestration（Algorithm 1）已完成實作與整合測試（51 passed，全專案 Regression 260 passed，agent 91%、config 67%），進入 REVIEW；下一階段為 C07 Output & Ticket Store。**
 
 ---
 
@@ -182,11 +182,11 @@ shopassist/
 | C00_planning | 專案規劃與設計決策 | 主要規劃完成 |
 | C01_knowledge_base | 知識庫與評估資料集 | REVIEW |
 | C02_intent_pii | 意圖分類與個資遮蔽 | REVIEW |
-| C03_retrieval | 混合檢索 | PLANNED |
+| C03_retrieval | 混合檢索 | ARCHIVED |
 | C04_evidence_gate | 證據閘門 | ARCHIVED（單元測試 100% 覆蓋率，完整校準交接 C06） |
-| C05_llm_grounding | LLM 生成與依據驗證 | REVIEW（88 tests passed，coverage 94%/100%） |
-| C06_agent_orchestration | Agent 流程協調 | PLANNED |
-| C07_output_ticket | 輸出與模擬工單 | PLANNED |
+| C05_llm_grounding | LLM 生成與依據驗證 | ARCHIVED（88 tests passed，coverage 94%/100%） |
+| C06_agent_orchestration | Agent 流程協調 | REVIEW（51 integration tests passed，agent 91% / config 67%） |
+| C07_output_ticket | 輸出與模擬工單 | NEXT |
 | C08_evaluation | 評估系統與實驗 | PLANNED |
 | C09_ui | Streamlit 操作介面 | PLANNED |
 

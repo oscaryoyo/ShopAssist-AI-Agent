@@ -3,8 +3,8 @@
 > 本文件記錄 ShopAssist 的詳細技術設計、模組介面、資料格式與實驗結果。
 > 設計決策均附理由，並引用 Proposal 相應段落。
 
-**版本**：v0.1（規劃階段，尚未實作）
-**最後更新**：2026-11-26
+**版本**：v0.2（C01–C06 已實作，C06 待 REVIEW）
+**最後更新**：2026-11-30
 
 ---
 
@@ -81,6 +81,15 @@ Output: status S, answer R, cited chunks C, ticket T
 - 第 16 行分數閘門（score_gate）
 - 第 19 行充分性閘門（meta.can_answer）
 - 第 20 行依據檢查（grounding_check）
+
+### 2.1 C06 Agent Orchestration 實作補充（2026-11-30）
+
+- **核心模組**：`src/agent.py`（`ShopAssistAgent`、`AgentResponse`、`TicketStoreProtocol`）與 `src/utils/config.py`（`AgentConfig`、`AblationConfig`）。
+- **四項技術決策**：
+  - **D-C06-01（TicketStore DI 方案 B）**：`ShopAssistAgent.__init__` 接受可選 `ticket_store: TicketStoreProtocol | None = None`。未注入時 `HANDOFF` 仍成立，`ticket=None`，`trace["ticket_store_missing"] = True`；C07 實作 `create_ticket(reason_code, redacted_query, summary, retrieved_chunks, note="") -> dict[str, Any]` 後可直接注入。
+  - **D-C06-02（HANDOFF 歷史資料）**：`on_handoff_button()` 從 `prev_response.trace["redacted_query"]` 與 `prev_response.trace["retrieved_chunks"]` 讀取上下文，不新增 `AgentResponse` dataclass 欄位。
+  - **D-C06-03（A_llm_only 跳過檢索）**：`variant == "A_llm_only"` 時不初始化 `HybridRetriever`，直接呼叫 LLM。
+  - **D-C06-04（Dense 失敗降級 BM25）**：`ShopAssistAgent._retrieve()` 捕捉 `hybrid`/`dense` 檢索例外後自動降級 `mode="bm25"`，並於 `trace` 記錄 `dense_fallback=True`；若兩者皆失敗則回傳空結果並由 L16 安全 `ABSTAIN`。
 
 ---
 

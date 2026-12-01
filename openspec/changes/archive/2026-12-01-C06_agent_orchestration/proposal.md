@@ -1,6 +1,6 @@
 # C06 — Agent 協調（Algorithm 1）
 
-## 狀態：PLANNED
+## 狀態：REVIEW
 
 ## 摘要
 
@@ -28,14 +28,18 @@
 
 ```python
 class ShopAssistAgent:
-    def __init__(self, config: AgentConfig):
-        self.intent_classifier = IntentClassifier(config)
-        self.pii_redactor = PIIRedactor()
-        self.retriever = Retriever(config)
-        self.evidence_gate = EvidenceGate(config)
-        self.llm_provider = LLMProvider(config)
-        self.grounding_checker = GroundingChecker()
-        self.ticket_store = TicketStore(config)
+    def __init__(
+        self,
+        config: AgentConfig,
+        ticket_store: TicketStoreProtocol | None = None,
+        llm_provider: LLMProvider | None = None,
+        retriever: HybridRetriever | None = None,
+    ):
+        self._ticket_store = ticket_store
+        self._llm = llm_provider or get_provider(config.llm_config)
+        self._retriever = None if config.variant == "A_llm_only" else (
+            retriever or HybridRetriever(kb_dir=config.kb_dir, lazy_dense=True)
+        )
     
     def process(self, query: str) -> AgentResponse:
         """
@@ -54,11 +58,11 @@ class ShopAssistAgent:
 ```python
 @dataclass
 class AgentResponse:
-    status: str           # ANSWERED / ABSTAIN / CLARIFY / HANDOFF
-    answer: str | None    # 回答文字（ABSTAIN/CLARIFY 時為固定文字）
-    citations: list[str]  # 引用的 chunk ID
-    ticket: Ticket | None # 只有 HANDOFF 時有值
-    trace: dict           # 判定紀錄（route、gate 結果、meta 等）
+    status: str                 # ANSWERED / ABSTAIN / CLARIFY / HANDOFF
+    answer: str | None          # 回答文字（ABSTAIN 時為 None；CLARIFY 時為固定追問文字）
+    citations: list[str]        # 引用的 chunk ID
+    ticket: dict | None         # 只有 HANDOFF 且注入 TicketStore 時有值
+    trace: dict                 # 判定紀錄（route、gate 結果、meta 等）
 ```
 
 ### 三種實驗版本差異
@@ -87,23 +91,23 @@ class AblationConfig:
 
 ## 驗收條件
 
-- [ ] `C_shopassist.process("退貨期限是幾天？")` 回傳 `ANSWERED`
-- [ ] `C_shopassist.process("退款幾天會到信用卡帳單？")` 回傳 `ABSTAIN`（知識庫沒有此細節）
-- [ ] `C_shopassist.process("幫我查訂單 ORD-001")` 回傳 `HANDOFF`
-- [ ] `C_shopassist.process("我買的耳機還能退嗎？")` 回傳 `CLARIFY`
-- [ ] `A_llm_only` 和 `B_rag_basic` 不回傳 `HANDOFF` 或 `CLARIFY`
-- [ ] `trace` 包含 route、score_gate_passed、can_answer、grounding_passed
-- [ ] AblationConfig 可個別關閉任一元件
-- [ ] 整合測試覆蓋四種處置各至少 2 題
-- [ ] `.env.example` 建立，包含所有必要的環境變數
+- [x] `C_shopassist.process("退貨期限是幾天？")` 回傳 `ANSWERED`
+- [x] `C_shopassist.process("退款幾天會到信用卡帳單？")` 回傳 `ABSTAIN`（知識庫沒有此細節）
+- [x] `C_shopassist.process("幫我查訂單 ORD-001")` 回傳 `HANDOFF`
+- [x] `C_shopassist.process("我買的耳機還能退嗎？")` 回傳 `CLARIFY`
+- [x] `A_llm_only` 和 `B_rag_basic` 不回傳 `HANDOFF` 或 `CLARIFY`
+- [x] `trace` 包含 route、score_gate_passed、can_answer、grounding_passed
+- [x] AblationConfig 可個別關閉任一元件
+- [x] 整合測試覆蓋四種處置各至少 2 題
+- [x] `.env.example` 建立，包含所有必要的環境變數
 
 ## 依賴
 
 - C02（IntentClassifier、PIIRedactor）
-- C03（Retriever）
+- C03（HybridRetriever）
 - C04（EvidenceGate）
 - C05（LLMProvider、GroundingChecker）
-- C07（TicketStore，需先定義介面）
+- TicketStoreProtocol（由 C06 定義 Dependency Injection 介面，C07 負責實作正式 TicketStore）
 
 ## 被依賴
 
