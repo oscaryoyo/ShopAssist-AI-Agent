@@ -39,7 +39,7 @@
 ### D-C09-03：手動轉人工
 - 僅當最近一輪 `prev_response.status == "ABSTAIN"` 且 `handoff_done is False` 時顯示「轉人工」按鈕。
 - 點擊後呼叫 `agent.on_handoff_button(prev_response)`（內部產生 `LOW_EVIDENCE_ESCALATION` 工單），並將 `handoff_done = True`。
-- 若回傳 `response.ticket is None`（`ticket_store_missing` 或 `ticket_creation_failed`），必須依 `format_agent_output()` 顯示失敗/未取得工單編號訊息與「模擬轉接，未通知任何真人客服。」，**不得**聲稱建單成功。
+- 若回傳 `response.ticket is None`（`ticket_store_missing` 或 `ticket_creation_failed`），必須依 `format_response()` 顯示失敗/未取得工單編號訊息與「模擬轉接，未通知任何真人客服。」，**不得**聲稱建單成功。
 
 ### D-C09-04：執行模式與依賴
 - 預設 `MockLLMProvider` 與 `C_shopassist`（Hybrid Retrieval，Dense 失敗由 C06 Agent 既有 fallback 機制處理）。
