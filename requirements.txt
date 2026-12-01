@@ -5,6 +5,8 @@ jieba>=0.42.1
 rank-bm25>=0.2.2
 numpy>=2.0.0
 sentence-transformers>=3.0.0
+# C09 — Streamlit UI
+streamlit>=1.35.0
 # C05 — LLM Provider（選裝，依實際使用 provider 安裝）
 # openai>=1.0.0           # OpenAICompatibleProvider（需要時安裝）
 # anthropic>=0.25.0       # AnthropicProvider（需要時安裝）

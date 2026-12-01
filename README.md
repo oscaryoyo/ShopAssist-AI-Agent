@@ -4,7 +4,7 @@
 
 ShopAssist 只依示範商店的知識庫回答、證據不足就拒答、缺少顧客資訊就追問、需要人工權限就轉接真人，示範商店為虛構的台灣網路商店。
 
-**目前開發階段：C08 Evaluation & Ablation 已完成實作進入 REVIEW（C08 27 passed，全專案 Regression 323 passed，evaluation 模組覆蓋率 93%）；下一階段為 C09 Streamlit UI。**
+**目前開發階段：C09 Streamlit UI 已完成實作進入 REVIEW（C09 11 passed，全專案 Regression 336 passed，Streamlit 1.67.0）；M5 正式研究實驗尚未執行。**
 
 ---
 

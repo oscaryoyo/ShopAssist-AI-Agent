@@ -78,7 +78,7 @@ ShopAssist 是一個以程式控制處置、具備來源依據檢查與人工轉
 | C06 | Agent 協調（Algorithm 1） | ✅ ARCHIVED | C02、C05 |
 | C07 | 輸出 + 模擬工單 | ✅ ARCHIVED | C06 |
 | C08 | 評估流程 + 消融實驗 | ✅ REVIEW | C06、C07 |
-| C09 | Streamlit 對話介面 | 🔜 NEXT | C07 |
+| C09 | Streamlit 對話介面 | ✅ REVIEW | C07 |
 
 ---
 
