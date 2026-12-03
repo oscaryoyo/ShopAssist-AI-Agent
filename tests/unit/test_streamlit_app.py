@@ -462,3 +462,105 @@ def test_clarify_classification_unknown_invalid_limit_and_max_rounds(tmp_path: P
         if idx < 3:
             assert at_loop.session_state["pending_clarification"]["base_query"] == base
     assert at_loop.session_state["pending_clarification"] is None
+
+
+def test_real_mode_banner_displays_provider_and_model_without_leaking_key(
+    tmp_path: Path, monkeypatch
+):
+    cfg_path = tmp_path / "llm_config.yaml"
+    cfg_path.write_text(
+        "provider: openai_compatible\n"
+        "openai_compatible:\n"
+        "  endpoint: https://example.invalid/v1\n"
+        "  model: qwen-stub\n",
+        encoding="utf-8",
+    )
+    secret_key = "sk-secret-do-not-leak"
+    monkeypatch.setenv("SHOPASSIST_LLM_MODE", "real")
+    monkeypatch.setenv("OPENAI_API_KEY", secret_key)
+    monkeypatch.setenv("SHOPASSIST_TICKET_PATH", str(tmp_path / "tickets.jsonl"))
+    monkeypatch.setattr("src.utils.config._DEFAULT_LLM_CONFIG_PATH", cfg_path)
+
+    app_file = str(Path(__file__).resolve().parents[2] / "app" / "streamlit_app.py")
+    at = AppTest.from_file(app_file).run()
+    assert len(at.error) == 0
+    info_texts = [item.value for item in at.info]
+    assert any(
+        "目前為真實 LLM 模式（Provider：openai_compatible｜模型：qwen-stub）" in t
+        for t in info_texts
+    )
+    assert all(secret_key not in t for t in info_texts)
+    assert len(at.chat_input) == 1
+
+
+def test_invalid_real_mode_stops_without_mock_fallback(tmp_path: Path, monkeypatch):
+    missing_cfg = tmp_path / "missing_llm_config.yaml"
+    monkeypatch.setenv("SHOPASSIST_LLM_MODE", "real")
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    monkeypatch.setenv("SHOPASSIST_TICKET_PATH", str(tmp_path / "tickets.jsonl"))
+    monkeypatch.setattr("src.utils.config._DEFAULT_LLM_CONFIG_PATH", missing_cfg)
+
+    app_file = str(Path(__file__).resolve().parents[2] / "app" / "streamlit_app.py")
+    at = AppTest.from_file(app_file).run()
+    assert len(at.error) >= 1
+    assert "未降級至 Mock 模式" in at.error[0].value
+    assert len(at.chat_input) == 0
+
+
+def test_real_mode_end_to_end_agent_with_stub_openai_client(
+    tmp_path: Path, monkeypatch
+):
+    import re
+    from unittest.mock import MagicMock, patch
+    from src.llm_provider import OpenAICompatibleProvider
+
+    cfg_path = tmp_path / "llm_config.yaml"
+    cfg_path.write_text(
+        "provider: openai_compatible\n"
+        "openai_compatible:\n"
+        "  endpoint: https://example.invalid/v1\n"
+        "  model: qwen-stub\n",
+        encoding="utf-8",
+    )
+    ticket_path = tmp_path / "tickets.jsonl"
+    monkeypatch.setenv("SHOPASSIST_LLM_MODE", "real")
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-stub-test-only")
+    monkeypatch.setenv("SHOPASSIST_TICKET_PATH", str(ticket_path))
+    monkeypatch.setattr("src.utils.config._DEFAULT_LLM_CONFIG_PATH", cfg_path)
+
+    captured_messages: list[Any] = []
+
+    def _stub_create(**kwargs):
+        captured_messages.append(kwargs["messages"])
+        user_content = kwargs["messages"][1]["content"]
+        match = re.search(r"\[(KB-\d+-\d+)\]", user_content)
+        cid = match.group(1) if match else "KB-02-03"
+        resp = MagicMock()
+        resp.choices[0].message.content = (
+            f"真實端點測試回答：商品依商店政策受理退貨，請保留完整包裝。[{cid}]\n"
+            "<<ANSWER_META>>\n"
+            f'{{"can_answer": true, "citations": ["{cid}"], "missing_info": []}}'
+        )
+        resp.usage = MagicMock(prompt_tokens=30, completion_tokens=15)
+        return resp
+
+    mock_client = MagicMock()
+    mock_client.chat.completions.create.side_effect = _stub_create
+
+    app_file = str(Path(__file__).resolve().parents[2] / "app" / "streamlit_app.py")
+    with patch(
+        "src.llm_provider.OpenAICompatibleProvider._get_client",
+        return_value=mock_client,
+    ):
+        at = AppTest.from_file(app_file).run(timeout=15)
+        assert isinstance(at.session_state["agent"]._llm, OpenAICompatibleProvider)
+        at.chat_input[0].set_value("一般商品退貨期限是幾天？").run(timeout=15)
+
+    assert mock_client.chat.completions.create.call_count == 1
+    assert "KB-" in captured_messages[0][1]["content"]
+    resp = at.session_state["prev_response"]
+    assert resp.status == "ANSWERED"
+    assert len(resp.citations) >= 1
+    assistant_texts = [m.markdown[0].value for m in at.chat_message if m.name == "assistant"]
+    assert any("真實端點測試回答：商品依商店政策受理退貨" in t for t in assistant_texts)
+    assert not ticket_path.exists()

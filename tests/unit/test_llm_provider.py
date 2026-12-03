@@ -514,3 +514,208 @@ class TestGetProvider:
         }
         provider = get_provider(config)
         assert isinstance(provider, AnthropicProvider)
+
+
+# ---------------------------------------------------------------------------
+# M5 重試、Timeout 與 Token Usage 統計（離線 Stub）
+# ---------------------------------------------------------------------------
+
+class _FakeStatusError(Exception):
+    def __init__(self, message: str, status_code: int):
+        super().__init__(message)
+        self.status_code = status_code
+
+
+class TestM5RetryAndUsage:
+    def test_openai_retry_429_succeeds_and_tracks_usage(self):
+        provider = OpenAICompatibleProvider(
+            {
+                "endpoint": "https://test.com/v1",
+                "model": "qwen-test",
+                "max_retries": 2,
+            }
+        )
+        ok_resp = MagicMock()
+        ok_resp.choices[0].message.content = (
+            "依據規則 [KB-01-01]\n"
+            "<<ANSWER_META>>\n"
+            '{"can_answer": true, "citations": ["KB-01-01"], "missing_info": []}'
+        )
+        ok_resp.usage.prompt_tokens = 120
+        ok_resp.usage.completion_tokens = 45
+
+        mock_client = MagicMock()
+        mock_client.chat.completions.create.side_effect = [
+            _FakeStatusError("rate limited", 429),
+            ok_resp,
+        ]
+
+        with patch("src.llm_provider.time.sleep") as mock_sleep:
+            with patch(
+                "src.llm_provider.OpenAICompatibleProvider._get_client",
+                return_value=mock_client,
+            ):
+                _, meta = provider.generate("sys", SAMPLE_CHUNKS, "退貨？")
+
+        assert meta is not None and meta["can_answer"] is True
+        mock_sleep.assert_called_once()
+        stats = provider.usage_stats
+        assert stats["api_calls"] == 2
+        assert stats["retries"] == 1
+        assert stats["input_tokens"] == 120
+        assert stats["output_tokens"] == 45
+        assert stats["usage_missing_count"] == 1
+        assert provider.last_usage is not None
+        assert provider.last_usage["status"] == "ok"
+
+    @pytest.mark.parametrize("status_code", [400, 401])
+    def test_openai_400_401_does_not_retry(self, status_code):
+        provider = OpenAICompatibleProvider(
+            {"endpoint": "https://test.com/v1", "model": "qwen-test", "max_retries": 2}
+        )
+        mock_client = MagicMock()
+        mock_client.chat.completions.create.side_effect = _FakeStatusError("bad", status_code)
+
+        with patch("src.llm_provider.time.sleep") as mock_sleep:
+            with patch(
+                "src.llm_provider.OpenAICompatibleProvider._get_client",
+                return_value=mock_client,
+            ):
+                with pytest.raises(_FakeStatusError):
+                    provider.generate("sys", SAMPLE_CHUNKS, "退貨？")
+
+        mock_sleep.assert_not_called()
+        assert provider.usage_stats["api_calls"] == 1
+        assert provider.usage_stats["retries"] == 0
+        assert provider.usage_stats["usage_missing_count"] == 1
+
+    def test_sdk_clients_disable_auto_retries(self):
+        fake_openai_mod = MagicMock()
+        fake_anthropic_mod = MagicMock()
+        with patch.dict(os.environ, {"OPENAI_API_KEY": "k1", "ANTHROPIC_API_KEY": "k2"}):
+            with patch.dict("sys.modules", {"openai": fake_openai_mod, "anthropic": fake_anthropic_mod}):
+                OpenAICompatibleProvider(
+                    {"endpoint": "https://test.com/v1", "model": "m1", "timeout": 12}
+                )._get_client()
+                AnthropicProvider({"model": "claude-haiku", "timeout": 15})._get_client()
+
+        _, oa_kwargs = fake_openai_mod.OpenAI.call_args
+        _, an_kwargs = fake_anthropic_mod.Anthropic.call_args
+        assert oa_kwargs["max_retries"] == 0
+        assert an_kwargs["max_retries"] == 0
+        assert an_kwargs["timeout"] == 15
+
+    def test_missing_usage_and_snapshot_delta(self):
+        from src.llm_provider import compute_usage_delta
+
+        provider = OpenAICompatibleProvider(
+            {"endpoint": "https://test.com/v1", "model": "qwen-test", "max_retries": 0}
+        )
+        no_usage_resp = MagicMock()
+        no_usage_resp.choices[0].message.content = (
+            '回答\n<<ANSWER_META>>\n{"can_answer": true, "citations": [], "missing_info": []}'
+        )
+        no_usage_resp.usage = None
+        mock_client = MagicMock()
+        mock_client.chat.completions.create.return_value = no_usage_resp
+
+        snap0 = provider.usage_stats
+        assert compute_usage_delta(snap0, snap0)["usage_status"] == "none"
+        assert compute_usage_delta(snap0, snap0)["input_tokens"] == 0
+
+        with patch(
+            "src.llm_provider.OpenAICompatibleProvider._get_client",
+            return_value=mock_client,
+        ):
+            provider.generate("sys", SAMPLE_CHUNKS, "退貨？")
+
+        snap1 = provider.usage_stats
+        delta = compute_usage_delta(snap0, snap1)
+        assert delta["api_calls"] == 1
+        assert delta["usage_missing_count"] == 1
+        assert delta["input_tokens"] == "N/A"
+        assert delta["usage_status"] == "unknown"
+
+    def test_pre_request_hook_rejects_without_calling_api(self):
+        def _reject():
+            raise RuntimeError("cap reached")
+
+        provider = OpenAICompatibleProvider(
+            {"endpoint": "https://test.com/v1", "model": "qwen-test"},
+            pre_request_hook=_reject,
+        )
+        mock_client = MagicMock()
+        with patch(
+            "src.llm_provider.OpenAICompatibleProvider._get_client",
+            return_value=mock_client,
+        ):
+            with pytest.raises(RuntimeError, match="cap reached"):
+                provider.generate("sys", SAMPLE_CHUNKS, "退貨？")
+
+        mock_client.chat.completions.create.assert_not_called()
+        assert provider.usage_stats["api_calls"] == 0
+
+    def test_openai_retry_exhausted_raises_and_logs_safely(self, caplog):
+        provider = OpenAICompatibleProvider(
+            {
+                "endpoint": "https://test.com/v1",
+                "model": "qwen-test",
+                "max_retries": 1,
+            }
+        )
+        mock_client = MagicMock()
+        mock_client.chat.completions.create.side_effect = _FakeStatusError(
+            "secret-key-should-not-leak", 429
+        )
+
+        with caplog.at_level("ERROR", logger="src.llm_provider"):
+            with patch("src.llm_provider.time.sleep"):
+                with patch(
+                    "src.llm_provider.OpenAICompatibleProvider._get_client",
+                    return_value=mock_client,
+                ):
+                    with pytest.raises(_FakeStatusError):
+                        provider.generate("sys", SAMPLE_CHUNKS, "退貨？")
+
+        assert provider.usage_stats["api_calls"] == 2
+        assert provider.usage_stats["retries"] == 1
+        assert provider.last_usage is not None
+        assert provider.last_usage["status"] == "error"
+        assert "secret-key-should-not-leak" not in caplog.text
+
+    def test_anthropic_timeout_and_retry_usage(self):
+        provider = AnthropicProvider(
+            {"model": "claude-haiku", "timeout": 17, "max_retries": 1}
+        )
+        content_block = MagicMock()
+        content_block.text = (
+            "依據規則 [KB-01-01]\n"
+            "<<ANSWER_META>>\n"
+            '{"can_answer": true, "citations": ["KB-01-01"], "missing_info": []}'
+        )
+        ok_resp = MagicMock()
+        ok_resp.content = [content_block]
+        ok_resp.usage.input_tokens = 80
+        ok_resp.usage.output_tokens = 30
+
+        mock_client = MagicMock()
+        mock_client.messages.create.side_effect = [
+            TimeoutError("timeout"),
+            ok_resp,
+        ]
+
+        with patch("src.llm_provider.time.sleep"):
+            with patch(
+                "src.llm_provider.AnthropicProvider._get_client",
+                return_value=mock_client,
+            ):
+                _, meta = provider.generate("sys", SAMPLE_CHUNKS, "退貨？")
+
+        assert meta is not None and meta["can_answer"] is True
+        _, kwargs = mock_client.messages.create.call_args
+        assert kwargs["timeout"] == 17
+        assert provider.usage_stats["api_calls"] == 2
+        assert provider.usage_stats["retries"] == 1
+        assert provider.usage_stats["input_tokens"] == 80
+        assert provider.usage_stats["output_tokens"] == 30
+        assert provider.usage_stats["usage_missing_count"] == 1

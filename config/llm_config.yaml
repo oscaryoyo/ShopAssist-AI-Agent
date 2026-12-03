@@ -1,19 +1,22 @@
-# LLM Provider 設定（C05）
+# LLM Provider 設定（C05 / M5）
 # API Key 請透過環境變數傳入，不寫入本檔案
+# SHOPASSIST_LLM_MODE=mock|real（預設 mock）
 # OPENAI_API_KEY / ANTHROPIC_API_KEY
 
 provider: "mock"           # mock | openai_compatible | anthropic
-model: ""                  # 型號於 M5 前確認（P-06）
+model: ""                  # 選填；若同時填寫需與下方 provider.model 一致
 
 openai_compatible:
   endpoint: ""             # 例：https://integrate.api.nvidia.com/v1
-  model: ""                # 例：meta/llama-3.1-70b-instruct
+  model: ""                # 型號於 M5 D-M5-01 確認
   timeout: 30
+  max_retries: 2
   max_tokens: 1024
   temperature: 0.1
 
 anthropic:
-  model: ""                # 例：claude-3-5-haiku-20241022
+  model: ""                # 型號於 M5 D-M5-01 確認
   timeout: 30
+  max_retries: 2
   max_tokens: 1024
   temperature: 0.1

@@ -14,9 +14,10 @@ import json
 import logging
 import os
 import re
+import time
 from abc import ABC, abstractmethod
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 logger = logging.getLogger(__name__)
 
@@ -188,11 +189,218 @@ def parse_answer_meta(text: str) -> tuple[str, dict | None]:
 
 
 # ---------------------------------------------------------------------------
-# 抽象基類
+# 抽象基類與重試 / 用量輔助
 # ---------------------------------------------------------------------------
+
+_DEFAULT_MAX_RETRIES = 2
+_BASE_BACKOFF_SECONDS = 0.5
+_MAX_BACKOFF_SECONDS = 8.0
+_RETRYABLE_STATUS_CODES = frozenset({429, 500, 502, 503, 504, 529})
+_RETRYABLE_CLASS_NAMES = frozenset({
+    "RateLimitError",
+    "APITimeoutError",
+    "APIConnectionError",
+    "InternalServerError",
+    "TimeoutError",
+    "ConnectionError",
+})
+
+
+def _extract_status_code(exc: BaseException) -> int | None:
+    """安全取得 HTTP 狀態碼（不讀取或記錄原始例外訊息）。"""
+    code = getattr(exc, "status_code", None)
+    if isinstance(code, int) and not isinstance(code, bool):
+        return code
+    resp = getattr(exc, "response", None)
+    resp_code = getattr(resp, "status_code", None)
+    if isinstance(resp_code, int) and not isinstance(resp_code, bool):
+        return resp_code
+    return None
+
+
+def _is_retryable_error(exc: BaseException) -> bool:
+    """判斷是否為可重試之暫時性錯誤（429、暫時性 5xx、連線逾時）。"""
+    if isinstance(exc, (TimeoutError, ConnectionError)):
+        return True
+    status_code = _extract_status_code(exc)
+    if status_code is not None:
+        return status_code in _RETRYABLE_STATUS_CODES
+    return type(exc).__name__ in _RETRYABLE_CLASS_NAMES
+
+
+def _extract_usage_tokens(response: Any) -> tuple[int | None, int | None]:
+    """從 SDK 回應安全擷取 (input_tokens, output_tokens)；缺失時回傳 (None, None)。"""
+    usage = getattr(response, "usage", None)
+    if usage is None:
+        return None, None
+
+    in_tok = getattr(usage, "input_tokens", None)
+    if not (isinstance(in_tok, int) and not isinstance(in_tok, bool)):
+        in_tok = getattr(usage, "prompt_tokens", None)
+
+    out_tok = getattr(usage, "output_tokens", None)
+    if not (isinstance(out_tok, int) and not isinstance(out_tok, bool)):
+        out_tok = getattr(usage, "completion_tokens", None)
+
+    if (
+        isinstance(in_tok, int)
+        and not isinstance(in_tok, bool)
+        and isinstance(out_tok, int)
+        and not isinstance(out_tok, bool)
+    ):
+        return in_tok, out_tok
+    return None, None
+
+
+def compute_usage_delta(
+    before: dict[str, int],
+    after: dict[str, int],
+) -> dict[str, int | str]:
+    """計算兩次 usage_stats 快照差值，區分 0（未呼叫）與 N/A（無 Token 資料）。"""
+    api_calls = max(0, int(after.get("api_calls", 0)) - int(before.get("api_calls", 0)))
+    retries = max(0, int(after.get("retries", 0)) - int(before.get("retries", 0)))
+    missing = max(
+        0,
+        int(after.get("usage_missing_count", 0)) - int(before.get("usage_missing_count", 0)),
+    )
+    raw_in = max(0, int(after.get("input_tokens", 0)) - int(before.get("input_tokens", 0)))
+    raw_out = max(0, int(after.get("output_tokens", 0)) - int(before.get("output_tokens", 0)))
+
+    if api_calls == 0:
+        in_val: int | str = 0
+        out_val: int | str = 0
+        usage_status = "none"
+    elif missing >= api_calls or (raw_in == 0 and raw_out == 0 and missing > 0):
+        in_val = "N/A"
+        out_val = "N/A"
+        usage_status = "unknown"
+    elif missing > 0:
+        in_val = raw_in
+        out_val = raw_out
+        usage_status = "partial"
+    else:
+        in_val = raw_in
+        out_val = raw_out
+        usage_status = "complete"
+
+    return {
+        "api_calls": api_calls,
+        "retries": retries,
+        "input_tokens": in_val,
+        "output_tokens": out_val,
+        "usage_missing_count": missing,
+        "usage_status": usage_status,
+    }
+
 
 class LLMProvider(ABC):
     """LLM Provider 抽象基類。"""
+
+    def __init__(
+        self,
+        pre_request_hook: Callable[[], None] | None = None,
+    ) -> None:
+        self._pre_request_hook = pre_request_hook
+        self._usage_stats: dict[str, int] = {
+            "api_calls": 0,
+            "retries": 0,
+            "input_tokens": 0,
+            "output_tokens": 0,
+            "usage_missing_count": 0,
+        }
+        self._last_usage: dict[str, Any] | None = None
+
+    @property
+    def usage_stats(self) -> dict[str, int]:
+        """回傳累計用量統計快照（非破壞性）。"""
+        return dict(self._usage_stats)
+
+    @property
+    def last_usage(self) -> dict[str, Any] | None:
+        """回傳最近一次呼叫用量（僅供參考，多題統計請使用 usage_stats 快照差值）。"""
+        return dict(self._last_usage) if self._last_usage is not None else None
+
+    def set_pre_request_hook(self, hook: Callable[[], None] | None) -> None:
+        """設定每次實際 API 嘗試前執行的檢查函式（供未來共用呼叫上限）。"""
+        self._pre_request_hook = hook
+
+    def _run_pre_request_hook(self) -> None:
+        if self._pre_request_hook is not None:
+            self._pre_request_hook()
+
+    def _call_with_retry(
+        self,
+        provider_name: str,
+        max_retries: int,
+        call_fn: Callable[[], Any],
+    ) -> Any:
+        """以有限次數與有上限指數退避執行外部 API 呼叫，並紀錄安全日誌與用量。"""
+        retries_used = 0
+        for attempt in range(max_retries + 1):
+            self._run_pre_request_hook()
+            self._usage_stats["api_calls"] += 1
+            if attempt > 0:
+                self._usage_stats["retries"] += 1
+                retries_used += 1
+            try:
+                response = call_fn()
+                in_tok, out_tok = _extract_usage_tokens(response)
+                if in_tok is not None and out_tok is not None:
+                    self._usage_stats["input_tokens"] += in_tok
+                    self._usage_stats["output_tokens"] += out_tok
+                    self._last_usage = {
+                        "api_calls": attempt + 1,
+                        "retries": retries_used,
+                        "input_tokens": in_tok,
+                        "output_tokens": out_tok,
+                        "status": "ok",
+                    }
+                else:
+                    self._usage_stats["usage_missing_count"] += 1
+                    self._last_usage = {
+                        "api_calls": attempt + 1,
+                        "retries": retries_used,
+                        "input_tokens": "N/A",
+                        "output_tokens": "N/A",
+                        "status": "ok",
+                    }
+                return response
+            except Exception as exc:
+                self._usage_stats["usage_missing_count"] += 1
+                status_code = _extract_status_code(exc)
+                err_type = type(exc).__name__
+                retryable = _is_retryable_error(exc)
+                if retryable and attempt < max_retries:
+                    delay = min(_MAX_BACKOFF_SECONDS, _BASE_BACKOFF_SECONDS * (2 ** attempt))
+                    logger.warning(
+                        "%s 暫時性錯誤（error_type=%s, status_code=%s），第 %d/%d 次重試前等待 %.2fs",
+                        provider_name,
+                        err_type,
+                        status_code,
+                        attempt + 1,
+                        max_retries,
+                        delay,
+                    )
+                    time.sleep(delay)
+                    continue
+
+                self._last_usage = {
+                    "api_calls": attempt + 1,
+                    "retries": retries_used,
+                    "input_tokens": "N/A",
+                    "output_tokens": "N/A",
+                    "status": "error",
+                    "error_type": err_type,
+                    "status_code": status_code,
+                }
+                logger.error(
+                    "%s API 呼叫失敗（error_type=%s, status_code=%s, retries=%d）",
+                    provider_name,
+                    err_type,
+                    status_code,
+                    retries_used,
+                )
+                raise
 
     @abstractmethod
     def generate(
@@ -230,7 +438,9 @@ class MockLLMProvider(LLMProvider):
         can_answer: bool = True,
         citations: list[str] | None = None,
         missing_info: list[str] | None = None,
+        pre_request_hook: Callable[[], None] | None = None,
     ) -> None:
+        super().__init__(pre_request_hook=pre_request_hook)
         self._fixed_answer = fixed_answer
         self._can_answer = can_answer
         self._citations = citations if citations is not None else []
@@ -272,10 +482,16 @@ class OpenAICompatibleProvider(LLMProvider):
     API Key 從環境變數 OPENAI_API_KEY 讀取。
     """
 
-    def __init__(self, config: dict[str, Any]) -> None:
-        self._endpoint = config.get("endpoint", "")
-        self._model = config.get("model", "")
+    def __init__(
+        self,
+        config: dict[str, Any],
+        pre_request_hook: Callable[[], None] | None = None,
+    ) -> None:
+        super().__init__(pre_request_hook=pre_request_hook)
+        self._endpoint = str(config.get("endpoint", "") or "").strip()
+        self._model = str(config.get("model", "") or "").strip()
         self._timeout = int(config.get("timeout", 30))
+        self._max_retries = max(0, int(config.get("max_retries", _DEFAULT_MAX_RETRIES)))
         self._max_tokens = int(config.get("max_tokens", 1024))
         self._temperature = float(config.get("temperature", 0.1))
 
@@ -285,7 +501,7 @@ class OpenAICompatibleProvider(LLMProvider):
             raise ValueError("OpenAICompatibleProvider: config.model 不得為空")
 
     def _get_client(self):
-        """延遲匯入 openai，避免在 Mock 初始化時觸發。"""
+        """延遲匯入 openai，避免在 Mock 初始化時觸發；停用 SDK 自動重試。"""
         try:
             import openai  # noqa: PLC0415
         except ImportError as e:
@@ -299,7 +515,12 @@ class OpenAICompatibleProvider(LLMProvider):
                 "OPENAI_API_KEY 環境變數未設定。"
                 "請設定後再呼叫 OpenAICompatibleProvider。"
             )
-        return openai.OpenAI(api_key=api_key, base_url=self._endpoint)
+        return openai.OpenAI(
+            api_key=api_key,
+            base_url=self._endpoint,
+            timeout=self._timeout,
+            max_retries=0,
+        )
 
     def generate(
         self,
@@ -311,8 +532,10 @@ class OpenAICompatibleProvider(LLMProvider):
         user_message = f"{evidence_text}\n\n使用者問題：{query}"
 
         client = self._get_client()
-        try:
-            response = client.chat.completions.create(
+        response = self._call_with_retry(
+            "OpenAICompatibleProvider",
+            self._max_retries,
+            lambda: client.chat.completions.create(
                 model=self._model,
                 messages=[
                     {"role": "system", "content": system_prompt},
@@ -321,10 +544,8 @@ class OpenAICompatibleProvider(LLMProvider):
                 max_tokens=self._max_tokens,
                 temperature=self._temperature,
                 timeout=self._timeout,
-            )
-        except Exception as e:
-            logger.error("OpenAICompatibleProvider API 呼叫失敗：%s", e)
-            raise
+            ),
+        )
 
         raw_text = response.choices[0].message.content or ""
         return parse_answer_meta(raw_text)
@@ -340,9 +561,15 @@ class AnthropicProvider(LLMProvider):
     API Key 從環境變數 ANTHROPIC_API_KEY 讀取。
     """
 
-    def __init__(self, config: dict[str, Any]) -> None:
-        self._model = config.get("model", "")
+    def __init__(
+        self,
+        config: dict[str, Any],
+        pre_request_hook: Callable[[], None] | None = None,
+    ) -> None:
+        super().__init__(pre_request_hook=pre_request_hook)
+        self._model = str(config.get("model", "") or "").strip()
         self._timeout = int(config.get("timeout", 30))
+        self._max_retries = max(0, int(config.get("max_retries", _DEFAULT_MAX_RETRIES)))
         self._max_tokens = int(config.get("max_tokens", 1024))
         self._temperature = float(config.get("temperature", 0.1))
 
@@ -350,7 +577,7 @@ class AnthropicProvider(LLMProvider):
             raise ValueError("AnthropicProvider: config.model 不得為空")
 
     def _get_client(self):
-        """延遲匯入 anthropic，避免在 Mock 初始化時觸發。"""
+        """延遲匯入 anthropic，避免在 Mock 初始化時觸發；停用 SDK 自動重試。"""
         try:
             import anthropic  # noqa: PLC0415
         except ImportError as e:
@@ -364,7 +591,11 @@ class AnthropicProvider(LLMProvider):
                 "ANTHROPIC_API_KEY 環境變數未設定。"
                 "請設定後再呼叫 AnthropicProvider。"
             )
-        return anthropic.Anthropic(api_key=api_key)
+        return anthropic.Anthropic(
+            api_key=api_key,
+            timeout=self._timeout,
+            max_retries=0,
+        )
 
     def generate(
         self,
@@ -376,17 +607,18 @@ class AnthropicProvider(LLMProvider):
         user_message = f"{evidence_text}\n\n使用者問題：{query}"
 
         client = self._get_client()
-        try:
-            response = client.messages.create(
+        response = self._call_with_retry(
+            "AnthropicProvider",
+            self._max_retries,
+            lambda: client.messages.create(
                 model=self._model,
                 max_tokens=self._max_tokens,
                 temperature=self._temperature,
+                timeout=self._timeout,
                 system=system_prompt,
                 messages=[{"role": "user", "content": user_message}],
-            )
-        except Exception as e:
-            logger.error("AnthropicProvider API 呼叫失敗：%s", e)
-            raise
+            ),
+        )
 
         raw_text = response.content[0].text if response.content else ""
         return parse_answer_meta(raw_text)
@@ -413,8 +645,14 @@ def get_provider(config: dict[str, Any] | None = None) -> LLMProvider:
     if provider_name == "mock":
         return MockLLMProvider()
     elif provider_name == "openai_compatible":
-        return OpenAICompatibleProvider(config.get("openai_compatible", {}))
+        sub = dict(config.get("openai_compatible", {}) or {})
+        if not sub.get("model") and config.get("model"):
+            sub["model"] = config["model"]
+        return OpenAICompatibleProvider(sub)
     elif provider_name == "anthropic":
-        return AnthropicProvider(config.get("anthropic", {}))
+        sub = dict(config.get("anthropic", {}) or {})
+        if not sub.get("model") and config.get("model"):
+            sub["model"] = config["model"]
+        return AnthropicProvider(sub)
     else:
         raise ValueError(f"未知的 provider：{provider_name}。請使用 mock / openai_compatible / anthropic")

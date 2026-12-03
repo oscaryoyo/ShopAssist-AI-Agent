@@ -12,10 +12,12 @@
 from __future__ import annotations
 
 import logging
+import math
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
 import yaml
 
@@ -141,6 +143,163 @@ def make_c_shopassist_config(llm_config: dict[str, Any] | None = None) -> AgentC
 # ---------------------------------------------------------------------------
 
 _DEFAULT_LLM_CONFIG_PATH = Path("config/llm_config.yaml")
+_VALID_LLM_MODES = frozenset({"mock", "real"})
+_REAL_PROVIDERS = frozenset({"openai_compatible", "anthropic"})
+
+
+def get_llm_mode(mode: str | None = None) -> str:
+    """取得並驗證 LLM 執行模式（mock | real），預設為 mock。"""
+    raw = mode if mode is not None else os.environ.get("SHOPASSIST_LLM_MODE", "mock")
+    normalized = str(raw).strip().lower()
+    if normalized not in _VALID_LLM_MODES:
+        raise ValueError(
+            f"不支援的 SHOPASSIST_LLM_MODE：{raw!r}，必須為 'mock' 或 'real'"
+        )
+    return normalized
+
+
+def resolve_provider_model(config: dict[str, Any], provider_name: str) -> str:
+    """統一解析頂層 model 與 provider 子設定 model，避免顯示與實際不一致。"""
+    sub_cfg = config.get(provider_name)
+    sub_model = ""
+    if isinstance(sub_cfg, dict):
+        sub_model = str(sub_cfg.get("model", "") or "").strip()
+    top_model = str(config.get("model", "") or "").strip()
+
+    if sub_model and top_model and sub_model != top_model:
+        raise ValueError(
+            f"llm_config.yaml 頂層 model ({top_model!r}) 與 {provider_name}.model ({sub_model!r}) 不一致"
+        )
+    return sub_model or top_model
+
+
+_LOCAL_ENDPOINT_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
+_MAX_ALLOWED_RETRIES = 10
+
+
+def _validate_endpoint_url(endpoint: str) -> str:
+    """驗證 Real 模式 endpoint URL（合法 URL、遠端必須 HTTPS、禁止內嵌帳密）。"""
+    parsed = urlparse(endpoint)
+    scheme = (parsed.scheme or "").lower()
+    hostname = (parsed.hostname or "").lower()
+    if scheme not in ("http", "https") or not parsed.netloc or not hostname:
+        raise ValueError("Real 模式 openai_compatible.endpoint 必須為合法 URL")
+    if parsed.username is not None or parsed.password is not None:
+        raise ValueError("Real 模式 openai_compatible.endpoint 不得內嵌帳號或金鑰")
+    if hostname not in _LOCAL_ENDPOINT_HOSTS and scheme != "https":
+        raise ValueError("Real 模式遠端 openai_compatible.endpoint 必須使用 HTTPS")
+    return endpoint
+
+
+def _validate_numeric_params(sub_cfg: dict[str, Any], provider: str) -> None:
+    """驗證 Real 模式數值參數（不洩漏完整設定值）。"""
+    if "timeout" in sub_cfg and sub_cfg["timeout"] is not None:
+        timeout = sub_cfg["timeout"]
+        if (
+            isinstance(timeout, bool)
+            or not isinstance(timeout, (int, float))
+            or not math.isfinite(float(timeout))
+            or float(timeout) <= 0
+        ):
+            raise ValueError(f"Real 模式 {provider}.timeout 必須為正數")
+
+    if "max_tokens" in sub_cfg and sub_cfg["max_tokens"] is not None:
+        max_tokens = sub_cfg["max_tokens"]
+        if isinstance(max_tokens, bool) or not isinstance(max_tokens, int) or max_tokens <= 0:
+            raise ValueError(f"Real 模式 {provider}.max_tokens 必須為正整數")
+
+    if "max_retries" in sub_cfg and sub_cfg["max_retries"] is not None:
+        max_retries = sub_cfg["max_retries"]
+        if (
+            isinstance(max_retries, bool)
+            or not isinstance(max_retries, int)
+            or not (0 <= max_retries <= _MAX_ALLOWED_RETRIES)
+        ):
+            raise ValueError(
+                f"Real 模式 {provider}.max_retries 必須為 0 至 {_MAX_ALLOWED_RETRIES} 的整數"
+            )
+
+    if "temperature" in sub_cfg and sub_cfg["temperature"] is not None:
+        temperature = sub_cfg["temperature"]
+        if (
+            isinstance(temperature, bool)
+            or not isinstance(temperature, (int, float))
+            or not math.isfinite(float(temperature))
+        ):
+            raise ValueError(f"Real 模式 {provider}.temperature 必須為有限數值")
+
+
+def load_validated_llm_config(
+    path: str | Path | None = None,
+    *,
+    mode: str | None = None,
+) -> dict[str, Any] | None:
+    """依明確模式載入並驗證 LLM 設定。
+
+    - mock 模式：強制回傳 None（使用 MockLLMProvider，不觸發真實 API）。
+    - real 模式：嚴格驗證設定檔與環境變數，失敗時 fail-fast 拋出例外，不靜默降級。
+    """
+    effective_mode = get_llm_mode(mode)
+    if effective_mode == "mock":
+        return None
+
+    config_path = Path(path) if path else _DEFAULT_LLM_CONFIG_PATH
+    if not config_path.exists():
+        raise FileNotFoundError(f"Real 模式找不到 LLM 設定檔：{config_path}")
+
+    try:
+        with open(config_path, encoding="utf-8") as f:
+            raw_config = yaml.safe_load(f)
+    except Exception as exc:
+        raise ValueError(f"Real 模式讀取 LLM 設定檔失敗（{type(exc).__name__}）") from exc
+
+    if not isinstance(raw_config, dict):
+        raise ValueError("Real 模式 llm_config.yaml 格式異常，必須為 YAML 物件")
+
+    provider = str(raw_config.get("provider", "") or "").strip().lower()
+    if provider == "mock" or not provider:
+        raise ValueError("Real 模式不允許使用 provider='mock' 或空值")
+    if provider not in _REAL_PROVIDERS:
+        raise ValueError(f"Real 模式不支援的 provider：{provider!r}")
+
+    raw_sub = raw_config.get(provider)
+    if raw_sub is not None and not isinstance(raw_sub, dict):
+        raise ValueError(f"Real 模式 {provider} 設定區段必須為物件")
+    sub_cfg = dict(raw_sub) if isinstance(raw_sub, dict) else {}
+
+    resolved_model = resolve_provider_model(raw_config, provider)
+    if not resolved_model:
+        raise ValueError(f"Real 模式缺少 {provider}.model 設定")
+
+    if provider == "openai_compatible":
+        endpoint = str(sub_cfg.get("endpoint", "") or "").strip()
+        if not endpoint:
+            raise ValueError("Real 模式缺少 openai_compatible.endpoint 設定")
+        sub_cfg["endpoint"] = _validate_endpoint_url(endpoint)
+
+    _validate_numeric_params(sub_cfg, provider)
+
+    env_var = "OPENAI_API_KEY" if provider == "openai_compatible" else "ANTHROPIC_API_KEY"
+    if not get_env_api_key(provider):
+        raise EnvironmentError(f"Real 模式缺少必要環境變數：{env_var}")
+
+    sub_cfg["model"] = resolved_model
+    normalized = dict(raw_config)
+    normalized["provider"] = provider
+    normalized["model"] = resolved_model
+    normalized[provider] = sub_cfg
+    return normalized
+
+
+def describe_llm_config(llm_config: dict[str, Any] | None) -> tuple[str, str, str]:
+    """回傳 (mode, provider, model) 供 UI 與紀錄統一顯示。"""
+    if llm_config is None:
+        return ("mock", "mock", "MockLLMProvider")
+    provider = str(llm_config.get("provider", "mock") or "mock").strip().lower()
+    if provider == "mock":
+        return ("mock", "mock", "MockLLMProvider")
+    model = resolve_provider_model(llm_config, provider) or "unknown"
+    return ("real", provider, model)
 
 
 def load_llm_config(path: str | Path | None = None) -> dict[str, Any] | None:

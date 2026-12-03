@@ -32,7 +32,11 @@ from src.intent_classifier import (
 from src.output_formatter import SIMULATED_HANDOFF_NOTICE, FormattedOutput, format_response
 from src.pii_redactor import redact as pii_redact
 from src.ticket_store import TicketStore
-from src.utils.config import make_c_shopassist_config
+from src.utils.config import (
+    describe_llm_config,
+    load_validated_llm_config,
+    make_c_shopassist_config,
+)
 
 INITIAL_GREETING = (
     "您好，我是示範商店的 AI 客服助理。我可以回答商店政策相關問題（退換貨、運費、付款、保固等）。"
@@ -279,16 +283,31 @@ def build_trace_summary(response: AgentResponse) -> dict[str, str]:
     }
 
 
-def _create_default_agent(ticket_path: str | Path) -> ShopAssistAgent:
-    config = make_c_shopassist_config(llm_config=None)
+def _create_default_agent(
+    ticket_path: str | Path,
+    *,
+    llm_config_path: str | Path | None = None,
+    llm_mode: str | None = None,
+) -> ShopAssistAgent:
+    llm_config = load_validated_llm_config(path=llm_config_path, mode=llm_mode)
+    config = make_c_shopassist_config(llm_config=llm_config)
     store = _SerializedTicketStore(file_path=ticket_path)
     return ShopAssistAgent(config=config, ticket_store=store)
+
+
+def _get_agent_mode_info(agent: Any) -> tuple[str, str, str]:
+    """從實際 Agent 設定取得 (mode, provider, model)，確保顯示與執行一致。"""
+    cfg = getattr(agent, "config", None)
+    llm_cfg = getattr(cfg, "llm_config", None)
+    return describe_llm_config(llm_cfg)
 
 
 def init_session_state(
     *,
     agent: ShopAssistAgent | None = None,
     ticket_path: str | Path | None = None,
+    llm_config_path: str | Path | None = None,
+    llm_mode: str | None = None,
 ) -> None:
     """初始化每個 Session 獨立的 st.session_state。"""
     if "agent" not in st.session_state:
@@ -300,7 +319,16 @@ def init_session_state(
                 or os.environ.get("SHOPASSIST_TICKET_PATH")
                 or "data/tickets.jsonl"
             )
-            st.session_state["agent"] = _create_default_agent(effective_path)
+            st.session_state["agent"] = _create_default_agent(
+                effective_path,
+                llm_config_path=llm_config_path,
+                llm_mode=llm_mode,
+            )
+
+    if "llm_mode_info" not in st.session_state:
+        st.session_state["llm_mode_info"] = _get_agent_mode_info(
+            st.session_state["agent"]
+        )
 
     if "messages" not in st.session_state:
         st.session_state["messages"] = [
@@ -365,14 +393,31 @@ def _append_assistant_output(
     )
 
 
+def _render_mode_banner(mode_info: tuple[str, str, str]) -> None:
+    mode, provider, model = mode_info
+    if mode == "real":
+        st.info(f"目前為真實 LLM 模式（Provider：{provider}｜模型：{model}）")
+    else:
+        st.info(MOCK_MODE_NOTICE)
+
+
 def main() -> None:
     """Streamlit 主進入點。"""
     st.set_page_config(page_title="ShopAssist AI 客服示範", page_icon="🛍️")
     st.title("🛍️ ShopAssist 智慧客服（示範系統）")
-    st.info(MOCK_MODE_NOTICE)
-    st.caption(PII_SAFETY_NOTICE)
 
-    init_session_state()
+    try:
+        init_session_state()
+    except Exception as exc:
+        st.error(
+            f"LLM 模式初始化失敗（{type(exc).__name__}），已停止執行，未降級至 Mock 模式。"
+            "請檢查 SHOPASSIST_LLM_MODE、config/llm_config.yaml 與環境變數設定。"
+        )
+        st.stop()
+        return
+
+    _render_mode_banner(st.session_state["llm_mode_info"])
+    st.caption(PII_SAFETY_NOTICE)
 
     user_input = st.chat_input("請輸入您的問題（例如：退貨期限幾天？）")
     if user_input:

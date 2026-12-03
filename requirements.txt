@@ -7,6 +7,6 @@ numpy>=2.0.0
 sentence-transformers>=3.0.0
 # C09 — Streamlit UI
 streamlit>=1.35.0
-# C05 — LLM Provider（選裝，依實際使用 provider 安裝）
-# openai>=1.0.0           # OpenAICompatibleProvider（需要時安裝）
-# anthropic>=0.25.0       # AnthropicProvider（需要時安裝）
+# C05 / M5 — LLM Provider
+openai>=1.0.0             # OpenAICompatibleProvider（實測相容版本 3.62.2）
+anthropic>=0.25.0         # AnthropicProvider（實測相容版本 2.16.0）
