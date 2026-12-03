@@ -19,6 +19,8 @@ _PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(_PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(_PROJECT_ROOT))
 
+_CANONICAL_DEV_CSV = (_PROJECT_ROOT / "data" / "dev_questions.csv").resolve()
+
 from src.agent import ShopAssistAgent
 from src.llm_provider import (
     SYSTEM_PROMPT,
@@ -205,10 +207,103 @@ def load_dev_cases(
     return cases
 
 
+def _load_canonical_dev_records() -> list[tuple[str, str]]:
+    """讀取正式 data/dev_questions.csv 的 (question_id, question) 清單供完整性比對。"""
+    if not _CANONICAL_DEV_CSV.exists():
+        return []
+    records: list[tuple[str, str]] = []
+    with open(_CANONICAL_DEV_CSV, encoding="utf-8-sig", newline="") as f:
+        reader = csv.DictReader(f)
+        for row in reader:
+            records.append(
+                (str(row.get("question_id", "")).strip(), str(row.get("question", "")))
+            )
+    return records
+
+
+def _assess_dataset_provenance(
+    cases: list[dict[str, Any]],
+    *,
+    dataset_source: str | None,
+    is_partial_dataset: bool,
+) -> dict[str, Any]:
+    """核對資料集來源與完整性，防止 synthetic、人工案例或替代 CSV 冒充正式 Dev Set。"""
+    canonical_records = _load_canonical_dev_records()
+    canonical_count = len(canonical_records)
+    actual_count = len(cases)
+
+    if dataset_source == "synthetic":
+        return {
+            "dataset_source": "synthetic",
+            "dataset_kind": "synthetic",
+            "canonical_dev_count": canonical_count,
+            "is_complete_canonical_dev": False,
+            "reason": "synthetic_dataset",
+        }
+
+    if dataset_source is None:
+        return {
+            "dataset_source": "manual_cases",
+            "dataset_kind": "manual_cases",
+            "canonical_dev_count": canonical_count,
+            "is_complete_canonical_dev": False,
+            "reason": "manual_or_unverified_cases",
+        }
+
+    resolved_source = Path(dataset_source).resolve()
+    if resolved_source != _CANONICAL_DEV_CSV:
+        return {
+            "dataset_source": str(dataset_source),
+            "dataset_kind": "alternate_csv",
+            "canonical_dev_count": canonical_count,
+            "is_complete_canonical_dev": False,
+            "reason": "alternate_csv_not_canonical_dev",
+        }
+
+    if not canonical_records:
+        return {
+            "dataset_source": str(resolved_source),
+            "dataset_kind": "missing_canonical_dev",
+            "canonical_dev_count": 0,
+            "is_complete_canonical_dev": False,
+            "reason": "canonical_dev_csv_missing",
+        }
+
+    actual_records = [
+        (str(c.get("id", "")).strip(), str(c.get("query", ""))) for c in cases
+    ]
+    if is_partial_dataset or actual_count != canonical_count:
+        return {
+            "dataset_source": str(resolved_source),
+            "dataset_kind": "partial_dev",
+            "canonical_dev_count": canonical_count,
+            "is_complete_canonical_dev": False,
+            "reason": "partial_dev_dataset",
+        }
+
+    if actual_records != canonical_records:
+        return {
+            "dataset_source": str(resolved_source),
+            "dataset_kind": "modified_or_mismatched_dev",
+            "canonical_dev_count": canonical_count,
+            "is_complete_canonical_dev": False,
+            "reason": "dev_case_ids_or_queries_mismatch",
+        }
+
+    return {
+        "dataset_source": str(resolved_source),
+        "dataset_kind": "canonical_dev",
+        "canonical_dev_count": canonical_count,
+        "is_complete_canonical_dev": True,
+        "reason": "complete_canonical_dev",
+    }
+
+
 def _build_report(
     *,
     verification_scope: str,
     is_mock: bool,
+    provider_class: str,
     run_status: str,
     stop_reason: str | None,
     total_samples: int,
@@ -225,6 +320,8 @@ def _build_report(
     schema_valid_total: int,
     usage_summary: dict[str, int | str],
     per_case_results: list[dict[str, Any]],
+    dataset_provenance: dict[str, Any],
+    is_partial_dataset: bool = False,
 ) -> dict[str, Any]:
     parse_success_total = parse_success_first_attempt + parse_success_post_retry
     parser_success_rate = _safe_rate(parse_success_total, api_success_count)
@@ -236,9 +333,39 @@ def _build_report(
     else:
         p08_target_met = isinstance(schema_validity_rate, float) and schema_validity_rate >= 0.95
 
+    # 正式 P-08 Dev Set 驗收必須同時符合：
+    # Real Provider + full_pipeline（真實檢索）+ 可信完整 data/dev_questions.csv + COMPLETED + logical_requests > 0
+    ineligible_reasons: list[str] = []
+    if is_mock:
+        ineligible_reasons.append("mock_provider")
+    if verification_scope != "full_pipeline":
+        ineligible_reasons.append("provider_format_only_not_full_pipeline")
+    if not dataset_provenance["is_complete_canonical_dev"]:
+        ineligible_reasons.append(str(dataset_provenance["reason"]))
+    if run_status != "COMPLETED":
+        ineligible_reasons.append(f"run_status_{run_status}")
+    if logical_requests <= 0:
+        ineligible_reasons.append("zero_logical_requests")
+
+    formal_p08_eligible = len(ineligible_reasons) == 0
+    if is_mock:
+        formal_p08_accepted: bool | str = "N/A (offline)"
+    elif not formal_p08_eligible:
+        formal_p08_accepted = False
+    else:
+        formal_p08_accepted = (
+            isinstance(schema_validity_rate, float) and schema_validity_rate >= 0.95
+        )
+
     return {
         "verification_scope": verification_scope,
         "is_mock": is_mock,
+        "provider_class": provider_class,
+        "dataset_source": dataset_provenance["dataset_source"],
+        "dataset_kind": dataset_provenance["dataset_kind"],
+        "canonical_dev_count": dataset_provenance["canonical_dev_count"],
+        "is_complete_canonical_dev": dataset_provenance["is_complete_canonical_dev"],
+        "is_partial_dataset": is_partial_dataset or not dataset_provenance["is_complete_canonical_dev"],
         "run_status": run_status,
         "stop_reason": stop_reason,
         "total_samples": total_samples,
@@ -265,6 +392,11 @@ def _build_report(
         ),
         "usage_summary": usage_summary,
         "p08_target_met": p08_target_met,
+        "formal_p08_eligible": formal_p08_eligible,
+        "formal_p08_accepted": formal_p08_accepted,
+        "formal_acceptance_note": (
+            "eligible" if formal_p08_eligible else ", ".join(ineligible_reasons)
+        ),
         "results": per_case_results,
     }
 
@@ -272,6 +404,8 @@ def _build_report(
 def _validate_run_guards(
     is_mock: bool, allow_real_api: bool, max_api_calls: int
 ) -> None:
+    if allow_real_api and is_mock:
+        raise ValueError("allow_real_api=True 時不得使用 MockLLMProvider。")
     if not is_mock:
         if not allow_real_api:
             raise ValueError(
@@ -290,11 +424,18 @@ def verify_generator_meta(
     allow_real_api: bool = False,
     max_api_calls: int = 0,
     system_prompt: str = SYSTEM_PROMPT,
+    dataset_source: str | None = None,
+    is_partial_dataset: bool = False,
 ) -> dict[str, Any]:
     """執行離線或受控 Real Provider 獨立格式驗證（provider_format_only）。"""
     active_provider = provider if provider is not None else MockLLMProvider()
     is_mock = isinstance(active_provider, MockLLMProvider)
     _validate_run_guards(is_mock, allow_real_api, max_api_calls)
+    provenance = _assess_dataset_provenance(
+        cases,
+        dataset_source=dataset_source,
+        is_partial_dataset=is_partial_dataset,
+    )
 
     attempts_made = 0
 
@@ -438,6 +579,7 @@ def verify_generator_meta(
     return _build_report(
         verification_scope="provider_format_only",
         is_mock=is_mock,
+        provider_class=type(active_provider).__name__,
         run_status=run_status,
         stop_reason=stop_reason,
         total_samples=total_samples,
@@ -454,6 +596,8 @@ def verify_generator_meta(
         schema_valid_total=schema_valid_total,
         usage_summary=compute_usage_delta(run_start_stats, active_provider.usage_stats),
         per_case_results=per_case_results,
+        dataset_provenance=provenance,
+        is_partial_dataset=is_partial_dataset,
     )
 
 
@@ -464,11 +608,18 @@ def verify_pipeline_meta(
     allow_real_api: bool = False,
     max_api_calls: int = 0,
     ticket_path: str | Path | None = None,
+    dataset_source: str | None = None,
+    is_partial_dataset: bool = False,
 ) -> dict[str, Any]:
     """透過真正 ShopAssistAgent 與既有檢索流程執行完整 Pipeline 驗證（full_pipeline）。"""
     active_provider = provider if provider is not None else MockLLMProvider()
     is_mock = isinstance(active_provider, MockLLMProvider)
     _validate_run_guards(is_mock, allow_real_api, max_api_calls)
+    provenance = _assess_dataset_provenance(
+        cases,
+        dataset_source=dataset_source,
+        is_partial_dataset=is_partial_dataset,
+    )
 
     attempts_made = 0
 
@@ -635,6 +786,7 @@ def verify_pipeline_meta(
     return _build_report(
         verification_scope="full_pipeline",
         is_mock=is_mock,
+        provider_class=type(active_provider).__name__,
         run_status=run_status,
         stop_reason=stop_reason,
         total_samples=total_samples,
@@ -651,6 +803,8 @@ def verify_pipeline_meta(
         schema_valid_total=schema_valid_total,
         usage_summary=compute_usage_delta(run_start_stats, active_provider.usage_stats),
         per_case_results=per_case_results,
+        dataset_provenance=provenance,
+        is_partial_dataset=is_partial_dataset,
     )
 
 
@@ -690,20 +844,30 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--output", default=None, help="輸出 JSON 報告路徑")
 
     args = parser.parse_args(argv)
-    cases = (
-        DEFAULT_SYNTHETIC_CASES[: args.limit]
-        if args.dataset == "synthetic"
-        else load_dev_cases(args.dev_csv, limit=args.limit)
-    )
+    if args.dataset == "synthetic":
+        cases = DEFAULT_SYNTHETIC_CASES[: args.limit]
+        dataset_source = "synthetic"
+    else:
+        cases = load_dev_cases(args.dev_csv, limit=args.limit)
+        dataset_source = str(Path(args.dev_csv).resolve())
 
-    llm_cfg = load_validated_llm_config() if args.allow_real_api else None
-    provider = get_provider(llm_cfg)
+    is_partial = args.limit is not None
+    if args.allow_real_api:
+        llm_cfg = load_validated_llm_config(mode="real")
+        provider = get_provider(llm_cfg)
+        if isinstance(provider, MockLLMProvider):
+            raise ValueError("Real 模式驗證不得使用 MockLLMProvider")
+    else:
+        provider = MockLLMProvider()
+
     if args.mode == "pipeline":
         report = verify_pipeline_meta(
             cases,
             provider=provider,
             allow_real_api=args.allow_real_api,
             max_api_calls=args.max_api_calls,
+            dataset_source=dataset_source,
+            is_partial_dataset=is_partial,
         )
     else:
         report = verify_generator_meta(
@@ -711,6 +875,8 @@ def main(argv: list[str] | None = None) -> int:
             provider=provider,
             allow_real_api=args.allow_real_api,
             max_api_calls=args.max_api_calls,
+            dataset_source=dataset_source,
+            is_partial_dataset=is_partial,
         )
 
     if args.output:

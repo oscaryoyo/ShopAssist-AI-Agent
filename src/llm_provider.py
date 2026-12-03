@@ -476,10 +476,13 @@ class MockLLMProvider(LLMProvider):
 # OpenAI-Compatible Provider
 # ---------------------------------------------------------------------------
 
-class OpenAICompatibleProvider(LLMProvider):
-    """呼叫 OpenAI 相容端點（NVIDIA NIM、本地 Ollama 等）。
+_ENV_VAR_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
-    API Key 從環境變數 OPENAI_API_KEY 讀取。
+
+class OpenAICompatibleProvider(LLMProvider):
+    """呼叫 OpenAI 相容端點（OpenRouter、NVIDIA NIM、本地 Ollama 等）。
+
+    API Key 預設從環境變數 OPENAI_API_KEY 讀取，或依 config.api_key_env 指定。
     """
 
     def __init__(
@@ -495,6 +498,22 @@ class OpenAICompatibleProvider(LLMProvider):
         self._max_tokens = int(config.get("max_tokens", 1024))
         self._temperature = float(config.get("temperature", 0.1))
 
+        raw_api_key_env = config.get("api_key_env")
+        if raw_api_key_env is not None and str(raw_api_key_env).strip() != "":
+            if not isinstance(raw_api_key_env, str) or not _ENV_VAR_NAME_RE.match(raw_api_key_env.strip()):
+                raise ValueError("OpenAICompatibleProvider: config.api_key_env 格式不合法")
+            self._api_key_env = raw_api_key_env.strip()
+        else:
+            self._api_key_env = "OPENAI_API_KEY"
+
+        raw_extra_body = config.get("extra_body")
+        if raw_extra_body is not None:
+            if not isinstance(raw_extra_body, dict):
+                raise ValueError("OpenAICompatibleProvider: config.extra_body 必須為 dict")
+            self._extra_body: dict[str, Any] | None = dict(raw_extra_body) if raw_extra_body else None
+        else:
+            self._extra_body = None
+
         if not self._endpoint:
             raise ValueError("OpenAICompatibleProvider: config.endpoint 不得為空")
         if not self._model:
@@ -509,10 +528,10 @@ class OpenAICompatibleProvider(LLMProvider):
                 "openai 套件未安裝。請執行：pip install openai"
             ) from e
 
-        api_key = os.environ.get("OPENAI_API_KEY", "")
+        api_key = os.environ.get(self._api_key_env, "")
         if not api_key:
             raise EnvironmentError(
-                "OPENAI_API_KEY 環境變數未設定。"
+                f"{self._api_key_env} 環境變數未設定。"
                 "請設定後再呼叫 OpenAICompatibleProvider。"
             )
         return openai.OpenAI(
@@ -531,20 +550,24 @@ class OpenAICompatibleProvider(LLMProvider):
         evidence_text = format_evidence(evidence)
         user_message = f"{evidence_text}\n\n使用者問題：{query}"
 
+        request_kwargs: dict[str, Any] = {
+            "model": self._model,
+            "messages": [
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_message},
+            ],
+            "max_tokens": self._max_tokens,
+            "temperature": self._temperature,
+            "timeout": self._timeout,
+        }
+        if self._extra_body:
+            request_kwargs["extra_body"] = self._extra_body
+
         client = self._get_client()
         response = self._call_with_retry(
             "OpenAICompatibleProvider",
             self._max_retries,
-            lambda: client.chat.completions.create(
-                model=self._model,
-                messages=[
-                    {"role": "system", "content": system_prompt},
-                    {"role": "user", "content": user_message},
-                ],
-                max_tokens=self._max_tokens,
-                temperature=self._temperature,
-                timeout=self._timeout,
-            ),
+            lambda: client.chat.completions.create(**request_kwargs),
         )
 
         raw_text = response.choices[0].message.content or ""

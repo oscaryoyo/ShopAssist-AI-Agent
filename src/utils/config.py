@@ -14,6 +14,7 @@ from __future__ import annotations
 import logging
 import math
 import os
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -175,6 +176,17 @@ def resolve_provider_model(config: dict[str, Any], provider_name: str) -> str:
 
 _LOCAL_ENDPOINT_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 _MAX_ALLOWED_RETRIES = 10
+_ENV_VAR_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+
+
+def _validate_env_var_name(env_var: Any, provider: str) -> str:
+    """驗證 API Key 環境變數名稱格式，避免誤填真實金鑰或非法字串。"""
+    if not isinstance(env_var, str):
+        raise ValueError(f"Real 模式 {provider}.api_key_env 必須為字串")
+    normalized = env_var.strip()
+    if not _ENV_VAR_NAME_RE.match(normalized):
+        raise ValueError(f"Real 模式 {provider}.api_key_env 格式不合法")
+    return normalized
 
 
 def _validate_endpoint_url(endpoint: str) -> str:
@@ -277,10 +289,22 @@ def load_validated_llm_config(
             raise ValueError("Real 模式缺少 openai_compatible.endpoint 設定")
         sub_cfg["endpoint"] = _validate_endpoint_url(endpoint)
 
+        raw_api_key_env = sub_cfg.get("api_key_env")
+        if raw_api_key_env is not None and str(raw_api_key_env).strip() != "":
+            env_var = _validate_env_var_name(raw_api_key_env, provider)
+            sub_cfg["api_key_env"] = env_var
+        else:
+            env_var = "OPENAI_API_KEY"
+
+        if "extra_body" in sub_cfg and sub_cfg["extra_body"] is not None:
+            if not isinstance(sub_cfg["extra_body"], dict):
+                raise ValueError("Real 模式 openai_compatible.extra_body 必須為物件")
+    else:
+        env_var = "ANTHROPIC_API_KEY"
+
     _validate_numeric_params(sub_cfg, provider)
 
-    env_var = "OPENAI_API_KEY" if provider == "openai_compatible" else "ANTHROPIC_API_KEY"
-    if not get_env_api_key(provider):
+    if not get_env_api_key(provider, api_key_env=env_var):
         raise EnvironmentError(f"Real 模式缺少必要環境變數：{env_var}")
 
     sub_cfg["model"] = resolved_model
@@ -333,17 +357,21 @@ def load_llm_config(path: str | Path | None = None) -> dict[str, Any] | None:
         return None
 
 
-def get_env_api_key(provider: str) -> str:
+def get_env_api_key(provider: str, *, api_key_env: str | None = None) -> str:
     """從環境變數取得 API Key（不寫死於程式碼）。
 
     Args:
         provider: "openai_compatible" 或 "anthropic"
+        api_key_env: openai_compatible 選用環境變數名稱，預設 "OPENAI_API_KEY"。
 
     Returns:
         API Key 字串，未設定時回傳空字串。
     """
     if provider == "openai_compatible":
-        return os.environ.get("OPENAI_API_KEY", "")
+        env_var = str(api_key_env).strip() if api_key_env is not None and str(api_key_env).strip() else "OPENAI_API_KEY"
+        if not _ENV_VAR_NAME_RE.match(env_var):
+            return ""
+        return os.environ.get(env_var, "")
     elif provider == "anthropic":
         return os.environ.get("ANTHROPIC_API_KEY", "")
     return ""

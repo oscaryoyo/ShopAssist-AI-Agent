@@ -1,18 +1,22 @@
 # LLM Provider 設定（C05 / M5）
 # API Key 請透過環境變數傳入，不寫入本檔案
 # SHOPASSIST_LLM_MODE=mock|real（預設 mock）
-# OPENAI_API_KEY / ANTHROPIC_API_KEY
+# OPENROUTER_API_KEY / OPENAI_API_KEY / ANTHROPIC_API_KEY
 
-provider: "mock"           # mock | openai_compatible | anthropic
-model: ""                  # 選填；若同時填寫需與下方 provider.model 一致
+provider: "openai_compatible" # mock | openai_compatible | anthropic（執行模式由 SHOPASSIST_LLM_MODE 控制，預設 mock）
+model: ""                     # 選填；若同時填寫需與下方 provider.model 一致
 
 openai_compatible:
-  endpoint: ""             # 例：https://integrate.api.nvidia.com/v1
-  model: ""                # 型號於 M5 D-M5-01 確認
+  endpoint: "https://openrouter.ai/api/v1"
+  model: "qwen/qwen3-30b-a3b-instruct-2507"
+  api_key_env: "OPENROUTER_API_KEY"
   timeout: 30
   max_retries: 2
   max_tokens: 1024
-  temperature: 0.1
+  temperature: 0
+  extra_body:
+    provider:
+      allow_fallbacks: false
 
 anthropic:
   model: ""                # 型號於 M5 D-M5-01 確認
