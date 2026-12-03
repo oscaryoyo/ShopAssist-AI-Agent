@@ -16,6 +16,8 @@ openai_compatible:
   temperature: 0
   extra_body:
     provider:
+      only:
+        - "siliconflow"
       allow_fallbacks: false
 
 anthropic:
