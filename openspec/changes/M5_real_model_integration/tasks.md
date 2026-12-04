@@ -78,7 +78,7 @@
 
 ## Phase 4：真實 Judge 與 Runner
 
-- [ ] 4.1 實作 `AnthropicJudge`（D-M5-05）
+- [x] 4.1 實作 `AnthropicJudge`（D-M5-05）（實際以 `OpenRouterJudge` 經 OpenRouter 呼叫 `anthropic/claude-haiku-4.5`；離線 Mock client 測試通過，尚未真實 API 驗證）
 - **對應模組**：評估子系統（`evaluation/judge.py`）
 - **依賴**：Task 1.2
 - **實作內容**：
@@ -89,7 +89,7 @@
 - **預計工時**：3 小時
 - **驗收條件**：`tests/unit/test_judge.py` 全數通過。
 
-- [ ] 4.2 實作受控 Real Evaluation Runner 與 Ablation 支援（D-M5-06）
+- [x] 4.2 實作受控 Real Evaluation Runner 與 Ablation 支援（D-M5-06）（離線 Mock 測試通過；尚未真實 API 驗證，Resume 累計用量留待 Future Work）
 - **對應模組**：評估子系統（`evaluation/runner.py`、`evaluation/ablation.py`）
 - **依賴**：Task 2.1（離線工具開發與測試不依賴 Task 1.1；執行真實 API 測試須先完成 Task 1.1）、Task 4.1
 - **實作內容**：

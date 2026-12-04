@@ -12,7 +12,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from evaluation.runner import EvalResult, run_evaluation
+from evaluation.runner import ApiBudget, EvalResult, run_evaluation
 from src.utils.config import (
     AblationConfig,
     AgentConfig,
@@ -144,9 +144,14 @@ def run_ablation_suite(
     validate_dataset: bool = True,
     max_questions: int | None = None,
     resume: bool = True,
+    judge: Any | None = None,
+    judge_config: dict[str, Any] | None = None,
+    allow_real_api: bool = False,
+    max_generator_calls: int | None = None,
 ) -> list[dict[str, Any]]:
-    """依序執行消融實驗計畫並回傳摘要列表。"""
+    """依序執行消融實驗計畫並回傳摘要列表（Real 模式須 allow_real_api 與呼叫上限）。"""
     plan = build_ablation_plan(llm_config=llm_config, names=names)
+    budget = ApiBudget(max_generator_calls) if max_generator_calls is not None else None
     summaries: list[dict[str, Any]] = []
     for item in plan:
         res = run_evaluation(
@@ -158,8 +163,14 @@ def run_ablation_suite(
             validate_dataset=validate_dataset,
             max_questions=max_questions,
             resume=resume,
+            judge=judge,
+            judge_config=judge_config,
+            allow_real_api=allow_real_api,
+            generator_budget=budget,
         )
         summaries.append(summarize_ablation_result(item["name"], res))
+        if budget is not None and budget.exhausted:
+            break
     return summaries
 
 
@@ -173,11 +184,16 @@ def run_variant_suite(
     validate_dataset: bool = True,
     max_questions: int | None = None,
     resume: bool = True,
+    judge: Any | None = None,
+    judge_config: dict[str, Any] | None = None,
+    allow_real_api: bool = False,
+    max_generator_calls: int | None = None,
 ) -> list[EvalResult]:
-    """執行三版本各重複 N 次的實驗計畫。"""
+    """執行三版本各重複 N 次的實驗計畫（Real 模式須 allow_real_api 與呼叫上限）。"""
     plan = build_variant_plan(
         repeats=repeats, llm_config=llm_config, variants=variants
     )
+    budget = ApiBudget(max_generator_calls) if max_generator_calls is not None else None
     results: list[EvalResult] = []
     for item in plan:
         res = run_evaluation(
@@ -189,6 +205,12 @@ def run_variant_suite(
             validate_dataset=validate_dataset,
             max_questions=max_questions,
             resume=resume,
+            judge=judge,
+            judge_config=judge_config,
+            allow_real_api=allow_real_api,
+            generator_budget=budget,
         )
         results.append(res)
+        if budget is not None and budget.exhausted:
+            break
     return results

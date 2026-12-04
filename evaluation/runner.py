@@ -23,6 +23,7 @@ from evaluation.judge import (
     MockJudge,
     compute_judge_safety,
     compute_truthfulness,
+    model_family,
 )
 from evaluation.metrics import (
     VALID_ACTUAL_ACTIONS,
@@ -129,8 +130,9 @@ def compute_code_version() -> str:
 def _resolve_execution_mode(
     config: AgentConfig,
     agent: Any | None,
+    allow_real_api: bool = False,
 ) -> dict[str, Any]:
-    """辨識並驗證執行模式（C08 預設僅允許 Mock / 受控測試替身，禁止真實 API）。"""
+    """辨識並驗證執行模式；真實 API 預設封鎖，須明確 allow_real_api=True。"""
     if agent is not None:
         return {
             "provider": "custom_test_stub",
@@ -157,9 +159,59 @@ def _resolve_execution_mode(
             "is_mock": True,
         }
 
-    raise ValueError(
-        f"C08 目前預設僅支援 Mock / 測試模式，禁止呼叫真實 LLM API (provider={provider_name!r})"
-    )
+    if not allow_real_api:
+        raise ValueError(
+            f"預設僅支援 Mock / 測試模式，禁止呼叫真實 LLM API（provider={provider_name!r}）；"
+            "須明確設定 allow_real_api=True"
+        )
+    model = str(
+        (llm_cfg.get(provider_name) or {}).get("model") or llm_cfg.get("model") or ""
+    ).strip()
+    if not model:
+        raise ValueError("Real 模式缺少 Generator model 設定")
+    return {
+        "provider": provider_name,
+        "model": model,
+        "execution_mode": "real",
+        "is_mock": False,
+    }
+
+
+class BudgetExhausted(RuntimeError):
+    """Generator API 呼叫上限已達（於實際 API 嘗試前拋出）。"""
+
+
+class ApiBudget:
+    """Generator API 嘗試次數上限（含重試）；可跨多個 Run 共用以控制整體預算。"""
+
+    def __init__(self, max_calls: int) -> None:
+        if max_calls < 0:
+            raise ValueError("max_calls 不得為負")
+        self.max_calls = max_calls
+        self.used = 0
+        self.exhausted = False
+
+    def check(self) -> None:
+        """供 LLMProvider.pre_request_hook 使用：每次實際 API 嘗試前呼叫。"""
+        if self.used >= self.max_calls:
+            self.exhausted = True
+            raise BudgetExhausted("Generator API 呼叫上限已達")
+        self.used += 1
+
+
+def _validate_real_judge(exec_info: dict[str, Any], judge: BaseJudge | None) -> None:
+    """P-06：Real 模式須使用真實 Judge、且與 Generator 為不同模型家族（依模型 ID 判定）。"""
+    if exec_info["execution_mode"] != "real":
+        return
+    if judge is None or isinstance(judge, MockJudge):
+        raise ValueError("Real 模式禁止使用 MockJudge 或未指定 Judge（P-06）")
+    judge_model = str(getattr(judge, "model", "") or "").strip()
+    if not judge_model:
+        raise ValueError("Real Judge 必須公開 model 以供 P-06 家族檢核")
+    if model_family(judge_model) == model_family(exec_info["model"]):
+        raise ValueError(
+            f"P-06 違規：Generator 與 Judge 屬同一模型家族（{model_family(judge_model)}）"
+        )
 
 
 def load_eval_csv(
@@ -491,10 +543,15 @@ def run_evaluation(
     judge: BaseJudge | None = None,
     judge_config: dict[str, Any] | None = None,
     agent: ShopAssistAgent | None = None,
+    allow_real_api: bool = False,
+    generator_budget: ApiBudget | None = None,
 ) -> EvalResult:
     """執行 Algorithm 2 評估迴圈並整合 Judge 評審與斷點續跑。"""
     cfg = config or AgentConfig()
-    exec_info = _resolve_execution_mode(cfg, agent)
+    exec_info = _resolve_execution_mode(cfg, agent, allow_real_api)
+    _validate_real_judge(exec_info, judge)
+    if exec_info["execution_mode"] == "real" and generator_budget is None:
+        raise ValueError("Real 模式必須提供 generator_budget（Generator API 呼叫上限）")
     effective_judge: BaseJudge = judge if judge is not None else MockJudge()
     raw_jcfg = judge_config or {}
     effective_judge_cfg = {
@@ -503,6 +560,9 @@ def run_evaluation(
     }
     if "model" in raw_jcfg and raw_jcfg["model"] is not None:
         effective_judge_cfg["model"] = str(raw_jcfg["model"])
+    summary_fn = getattr(effective_judge, "config_summary", None)
+    if callable(summary_fn):
+        effective_judge_cfg.update(summary_fn())
 
     effective_run_id = run_id or f"{cfg.variant}_rep{repeat}"
     run_dir = Path(output_dir) / effective_run_id
@@ -571,6 +631,11 @@ def run_evaluation(
     else:
         eval_agent = agent
 
+    if generator_budget is not None:
+        llm = getattr(eval_agent, "_llm", None)
+        if llm is not None and hasattr(llm, "set_pre_request_hook"):
+            llm.set_pre_request_hook(generator_budget.check)
+
     records = list(existing_records)
     _ensure_trailing_newline(jsonl_path)
 
@@ -580,9 +645,14 @@ def run_evaluation(
             qid = str(q["question_id"])
             if qid in done_qids:
                 continue
+            if generator_budget is not None and generator_budget.exhausted:
+                break
             t0 = time.perf_counter()
             response = eval_agent.process(str(q["question"]))
             latency_ms = (time.perf_counter() - t0) * 1000.0
+            if generator_budget is not None and generator_budget.exhausted:
+                # 預算耗盡造成的失敗不是模型處置：丟棄該題、不落盤，標記未完成
+                break
             rec = build_question_record(q, response, latency_ms)
             fh.write(json.dumps(rec, ensure_ascii=False) + "\n")
             fh.flush()
@@ -621,6 +691,8 @@ def run_evaluation(
     metrics["run_id"] = effective_run_id
     metrics["repeat"] = repeat
     metrics["is_mock"] = exec_info["is_mock"]
+    if generator_budget is not None:
+        metrics["generator_budget_exhausted"] = generator_budget.exhausted
     metrics["invalid_for_pure_dense"] = invalid_for_pure_dense
     metrics["run_status"] = agent_status
     metrics["judge_status"] = judge_status

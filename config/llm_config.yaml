@@ -20,6 +20,21 @@ openai_compatible:
         - "siliconflow"
       allow_fallbacks: false
 
+# P-06 Real Judge（獨立於 Generator；經 OpenRouter，固定模型與推論供應商，禁止 fallback）
+judge:
+  endpoint: "https://openrouter.ai/api/v1"
+  model: "anthropic/claude-haiku-4.5"
+  api_key_env: "OPENROUTER_API_KEY"
+  timeout: 30
+  max_retries: 2
+  max_tokens: 512
+  temperature: 0
+  extra_body:
+    provider:
+      only:
+        - "anthropic"
+      allow_fallbacks: false
+
 anthropic:
   model: ""                # 型號於 M5 D-M5-01 確認
   timeout: 30
