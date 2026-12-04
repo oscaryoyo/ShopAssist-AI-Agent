@@ -64,6 +64,14 @@ _ALLOWED_ROUTES = frozenset({
     "A_LLM_ONLY",
     "B_RAG_BASIC",
 })
+_GROUNDING_REASON_LABELS = {
+    "ok": "通過",
+    "citation_invalid": "引用無效",
+    "number_ungrounded": "數字缺乏引用依據",
+    "metadata_parse_failed": "Metadata 解析失敗",
+    "metadata_invalid_type": "Metadata 型別錯誤",
+    "ablation_disabled": "依據檢查已停用",
+}
 _CHUNK_ID_RE = re.compile(r"^KB-\d{2}-\d{2}$")
 
 _GREETING_EXACT = frozenset({"你好", "您好", "嗨", "hello", "hi"})
@@ -221,6 +229,14 @@ def _format_gate_bool(val: Any) -> str:
     return "未執行"
 
 
+def _format_grounding_reason(val: Any) -> str:
+    if val is None:
+        return "未執行"
+    if isinstance(val, str) and val in _GROUNDING_REASON_LABELS:
+        return _GROUNDING_REASON_LABELS[val]
+    return "未知原因"
+
+
 def _format_can_answer(val: Any) -> str:
     if isinstance(val, bool):
         return "是" if val else "否"
@@ -277,6 +293,7 @@ def build_trace_summary(response: AgentResponse) -> dict[str, str]:
         "分數閘門": _format_gate_bool(trace.get("score_gate_passed")),
         "充分性閘門 (can_answer)": _format_can_answer(trace.get("can_answer")),
         "依據檢查": _format_gate_bool(trace.get("grounding_passed")),
+        "依據檢查原因": _format_grounding_reason(trace.get("grounding_reason")),
         "檢索片段": retrieved_str,
         "引用來源": citations_str,
         "Dense 降級": fallback_str,

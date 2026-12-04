@@ -226,10 +226,48 @@ def test_trace_allowlist_value_validation_and_unexecuted_gates():
     assert summary["分數閘門"] == "未執行"
     assert summary["充分性閘門 (can_answer)"] == "未執行"
     assert summary["依據檢查"] == "未執行"
+    assert summary["依據檢查原因"] == "未執行"
     assert summary["檢索片段"] == "KB-01-01"
     assert summary["引用來源"] == "KB-01-01"
     assert "LEAK" not in str(summary)
     assert "TKT-1" not in str(summary)
+
+
+@pytest.mark.parametrize(
+    "raw_reason,expected_label",
+    [
+        ("ok", "通過"),
+        ("citation_invalid", "引用無效"),
+        ("number_ungrounded", "數字缺乏引用依據"),
+        ("metadata_parse_failed", "Metadata 解析失敗"),
+        ("metadata_invalid_type", "Metadata 型別錯誤"),
+        ("ablation_disabled", "依據檢查已停用"),
+        (None, "未執行"),
+        ("SECRET_RAW_ERROR_OR_PROMPT", "未知原因"),
+        (12345, "未知原因"),
+    ],
+)
+def test_trace_grounding_reason_allowlist_and_fallback(raw_reason, expected_label):
+    resp = AgentResponse(
+        status="ABSTAIN",
+        answer="SHOULD_NOT_APPEAR_IN_TRACE",
+        citations=[],
+        ticket=None,
+        trace={
+            "route": "RETRIEVE",
+            "grounding_passed": raw_reason == "ok",
+            "grounding_reason": raw_reason,
+            "raw_prompt": "SHOULD_NOT_LEAK_PROMPT",
+            "api_key": "sk-secret-key",
+        },
+    )
+    summary = build_trace_summary(resp)
+    assert summary["依據檢查原因"] == expected_label
+    summary_str = str(summary)
+    assert "SECRET_RAW_ERROR_OR_PROMPT" not in summary_str
+    assert "SHOULD_NOT_APPEAR_IN_TRACE" not in summary_str
+    assert "SHOULD_NOT_LEAK_PROMPT" not in summary_str
+    assert "sk-secret-key" not in summary_str
 
 
 def test_abstain_handoff_no_duplicate_on_rerun_and_reset_on_new_query(tmp_path: Path):

@@ -284,6 +284,61 @@ class TestAbstain:
         assert resp.trace.get("grounding_passed") is False
         assert resp.status == "ABSTAIN"
 
+    def test_free_shipping_thousand_separator_grounding_regression(self):
+        """Phase A 回歸：KB-02-02 含 1,000，回答 1000 應通過，錯誤金額 500 應被攔截。"""
+        from src.llm_provider import _MARKER, parse_answer_meta
+        import json
+
+        class ShippingRetriever:
+            def retrieve(self, query, mode="hybrid", k=5):
+                return {
+                    "mode": mode,
+                    "chunks": [
+                        {
+                            "chunk_id": "KB-02-02",
+                            "content": (
+                                "商品實付金額滿 NT$ 1,000（含）以上即享免運優惠；"
+                                "未達門檻的超商取貨運費為 NT$ 60。"
+                            ),
+                            "dense_score": 0.90,
+                            "bm25_score": 3.5,
+                            "rrf_score": 0.03,
+                        }
+                    ],
+                    "dense_top": 0.90,
+                    "coverage": 0.80,
+                    "bm25_hits": 2,
+                }
+
+        class FixedAnswerLLM(MockLLMProvider):
+            def __init__(self, text: str) -> None:
+                super().__init__()
+                self._text = text
+
+            def generate(self, system_prompt, evidence, query):
+                citations = [evidence[0]["chunk_id"]] if evidence else []
+                meta = {"can_answer": True, "citations": citations, "missing_info": []}
+                raw = f"{self._text}\n{_MARKER}\n{json.dumps(meta, ensure_ascii=False)}"
+                return parse_answer_meta(raw)
+
+        ok_agent = make_agent_c(
+            retriever=ShippingRetriever(),
+            llm=FixedAnswerLLM("商品實付金額滿 1000 元免運，超商取貨未達門檻運費 60 元。[KB-02-02]"),
+        )
+        ok_resp = ok_agent.process("請問免運門檻是多少？")
+        assert ok_resp.status == "ANSWERED"
+        assert ok_resp.trace.get("grounding_passed") is True
+        assert ok_resp.trace.get("grounding_reason") == "ok"
+
+        bad_agent = make_agent_c(
+            retriever=ShippingRetriever(),
+            llm=FixedAnswerLLM("商品實付金額滿 500 元免運。[KB-02-02]"),
+        )
+        bad_resp = bad_agent.process("請問免運門檻是多少？")
+        assert bad_resp.status == "ABSTAIN"
+        assert bad_resp.trace.get("grounding_passed") is False
+        assert bad_resp.trace.get("grounding_reason") == "number_ungrounded"
+
     def test_abstain_empty_retrieval(self, real_retriever):
         """空檢索結果 → ABSTAIN（L16）。
 

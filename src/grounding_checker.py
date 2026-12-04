@@ -96,14 +96,6 @@ def _build_source_text(
     return " ".join(parts)
 
 
-def _number_in_source(num: str, source_normalized: str) -> bool:
-    """使用完整 token 邊界比對，避免 7 命中 17、100 命中 1000。"""
-    pattern = re.compile(
-        r"(?<![0-9,.])" + re.escape(num) + r"(?![0-9,.])"
-    )
-    return bool(pattern.search(source_normalized))
-
-
 # ---------------------------------------------------------------------------
 # 引用有效性
 # ---------------------------------------------------------------------------
@@ -204,15 +196,17 @@ def check_number_grounding(
     if not answer_numbers:
         return True  # 無數字，自動通過
 
-    # 建立來源文字
+    # 建立來源文字並使用相同的 _extract_numbers() 提取數字集合
     source_text = _build_source_text(citations, chunks, allowed_sources)
-    # 對來源文字也進行相同的正規化
-    source_normalized = normalize_chinese_numbers(_mask_chunk_ids(source_text))
+    source_numbers = _extract_numbers(source_text)
 
-    for num in answer_numbers:
-        if not _number_in_source(num, source_normalized):
-            logger.warning("check_number_grounding: 數字 '%s' 無法追溯至引用來源", num)
-            return False
+    missing_numbers = answer_numbers - source_numbers
+    if missing_numbers:
+        logger.warning(
+            "check_number_grounding: 數字 %s 無法追溯至引用來源",
+            sorted(missing_numbers),
+        )
+        return False
 
     return True
 

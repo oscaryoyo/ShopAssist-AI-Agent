@@ -390,3 +390,135 @@ class TestGroundingCheck:
         q_prime = "我2024年買的東西可以退嗎？"
         passed, reason = grounding_check(answer, meta, TOP_K_IDS, CHUNKS, q_prime)
         assert passed is True
+
+
+# ---------------------------------------------------------------------------
+# Phase A 回歸測試：千分位逗號正規化與邊界案例
+# ---------------------------------------------------------------------------
+
+_KB_02_02_TEXT = (
+    "單筆訂單於商品折價券、會員點數等優惠折抵後之「商品實付金額」（不含運費）"
+    "滿 NT$ 1,000（含）以上，即享台灣本島宅配或超商取貨免運費優惠。"
+    "未達免運門檻之訂單，運費計算標準如下：\n"
+    "- 台灣本島宅配：每筆 NT$ 80。\n"
+    "- 超商取貨（7-ELEVEN / 全家）：每筆 NT$ 60。"
+)
+
+
+class TestThousandSeparatorRegression:
+    """Task A2：千分位正規化正反向回歸測試。"""
+
+    @pytest.mark.parametrize(
+        "answer_num,source_num",
+        [
+            ("1000", "1,000"),
+            ("1,000", "1000"),
+            ("5000", "5,000"),
+            ("5,000", "5000"),
+        ],
+    )
+    def test_thousand_separator_equivalence(self, answer_num: str, source_num: str):
+        chunks = {"KB-02-02": f"滿 NT$ {source_num} 免運。"}
+        assert check_number_grounding(
+            f"滿 {answer_num} 元免運。[KB-02-02]",
+            citations=["KB-02-02"],
+            chunks=chunks,
+            allowed_sources="",
+        ) is True
+
+    def test_chinese_and_arabic_normalization(self):
+        chunks = {"KB-02-03": "退貨期限為七日，滿一千元免運。"}
+        assert check_number_grounding(
+            "退貨期限為7日，滿1000元免運。[KB-02-03]",
+            citations=["KB-02-03"],
+            chunks=chunks,
+            allowed_sources="",
+        ) is True
+
+    def test_kb_02_02_real_policy_1000_and_60(self):
+        chunks = {"KB-02-02": _KB_02_02_TEXT}
+        answer = "商品實付金額滿 NT$ 1000 即享免運，未達門檻超商取貨運費為 NT$ 60。[KB-02-02]"
+        passed, reason = grounding_check(
+            answer,
+            {"can_answer": True, "citations": ["KB-02-02"], "missing_info": []},
+            ["KB-02-02"],
+            chunks,
+            "",
+        )
+        assert passed is True
+        assert reason == "ok"
+
+    @pytest.mark.parametrize(
+        "answer_num,source_num",
+        [
+            ("100", "1,000"),
+            ("7", "17"),
+            ("1000", "10,000"),
+            ("2000", "1,000"),
+        ],
+    )
+    def test_non_equivalent_numbers_rejected(self, answer_num: str, source_num: str):
+        chunks = {"KB-02-02": f"滿 NT$ {source_num} 免運。"}
+        assert check_number_grounding(
+            f"滿 {answer_num} 元免運。[KB-02-02]",
+            citations=["KB-02-02"],
+            chunks=chunks,
+            allowed_sources="",
+        ) is False
+
+    def test_chunk_id_numbers_not_treated_as_policy_evidence(self):
+        chunks = {"KB-02-02": "滿 NT$ 1,000 免運。"}
+        assert check_number_grounding(
+            "運費為 2 元。[KB-02-02]",
+            citations=["KB-02-02"],
+            chunks=chunks,
+            allowed_sources="",
+        ) is False
+
+    def test_uncited_chunk_with_correct_number_rejected(self):
+        chunks = {
+            "KB-02-01": "本商店提供宅配與超商取貨。",
+            "KB-02-02": _KB_02_02_TEXT,
+        }
+        assert check_number_grounding(
+            "滿 1000 元免運。[KB-02-01]",
+            citations=["KB-02-01"],
+            chunks=chunks,
+            allowed_sources="",
+        ) is False
+
+    @pytest.mark.parametrize(
+        "answer_num,source_num",
+        [
+            ("50%", "50"),
+            ("50", "50%"),
+        ],
+    )
+    def test_percentage_and_plain_number_not_interchangeable(
+        self, answer_num: str, source_num: str
+    ):
+        chunks = {"KB-05-01": f"優惠數值為 {source_num}。"}
+        assert check_number_grounding(
+            f"優惠為 {answer_num}。[KB-05-01]",
+            citations=["KB-05-01"],
+            chunks=chunks,
+            allowed_sources="",
+        ) is False
+
+    @pytest.mark.parametrize(
+        "answer_num,source_text",
+        [
+            ("100", "金額 1,00 元"),
+            ("1", "金額 1,00 元"),
+            ("1234567", "金額 1234,567 元"),
+            ("100200", "金額 100, 200 元"),
+        ],
+    )
+    def test_invalid_comma_separation_rejected(self, answer_num: str, source_text: str):
+        chunks = {"KB-05-01": source_text}
+        assert check_number_grounding(
+            f"金額為 {answer_num} 元。[KB-05-01]",
+            citations=["KB-05-01"],
+            chunks=chunks,
+            allowed_sources="",
+        ) is False
