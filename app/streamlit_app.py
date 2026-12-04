@@ -28,6 +28,7 @@ from src.intent_classifier import (
     _OTHER_EXCEPTION_CATEGORY_PATTERN,
     _RECEIVE_DATE_PATTERN,
     _UNBOXING_STATUS_PATTERN,
+    classify as classify_intent,
 )
 from src.output_formatter import SIMULATED_HANDOFF_NOTICE, FormattedOutput, format_response
 from src.pii_redactor import redact as pii_redact
@@ -112,6 +113,114 @@ _UNKNOWN_INFO_EXACT = frozenset({
 
 _MAX_INVALID_ATTEMPTS = 2
 _MAX_CLARIFY_ROUNDS = 3
+
+_TOPIC_KEYWORDS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("return", re.compile(r"退貨|退換|換貨|猶豫期|鑑賞期|退回")),
+    ("shipping", re.compile(r"運費|免運|宅配|超商取貨|配送|寄送|離島|出貨")),
+    ("payment", re.compile(r"付款|轉帳|(?i:\batm\b)|信用卡|刷卡|街口|(?i:line\s*pay)|發票|載具|貨到付款")),
+    ("warranty", re.compile(r"保固|維修|瑕疵|故障|損壞")),
+    ("promotion", re.compile(r"折價券|優惠券|點數|會員點數|贈品|促銷|價差")),
+    ("order", re.compile(r"訂單|取消訂單")),
+)
+
+_FOLLOWUP_TRIGGER_RE = re.compile(
+    r"^(?:那|那麼|如果|若|請問那|可是|但是|還有|另外|這樣|這個|這種|超過|沒滿|未達)"
+    r"|(?:呢[？?]?$|的話呢[？?]?$|怎麼算[？?]?$|怎麼辦[？?]?$|可以嗎[？?]?$|還有嗎[？?]?$)"
+)
+_DEADLINE_REF_RE = re.compile(r"期限|逾期|超過|過期|幾天|多久|時限")
+_TOPIC_HAS_DEADLINE_RE = re.compile(r"退貨|猶豫期|期限|幾天|多久|取貨期限|轉帳|匯款|(?i:\batm\b)|出貨")
+
+_AMBIGUOUS_DEADLINE_CLARIFY_MSG = (
+    "請問您指的是哪一項期限呢？（例如：退貨七日猶豫期、超商取貨期限，或 ATM 轉帳匯款期限）"
+    "請補充完整問題，以便為您查詢正確政策。"
+)
+_AMBIGUOUS_NO_TOPIC_CLARIFY_MSG = (
+    "請問您想詢問哪一項商店政策或商品問題呢？（例如：退換貨、運費免運、付款或保固）"
+    "請補充完整說明，以便為您查詢。"
+)
+
+
+def _detect_topic_category(text: str) -> str | None:
+    """偵測問題所屬之主要政策主題分類；無明確主題詞時回傳 None。"""
+    for category, pattern in _TOPIC_KEYWORDS:
+        if pattern.search(text):
+            return category
+    return None
+
+
+def _is_short_followup(user_input: str) -> bool:
+    """判斷是否為依賴前輪上下文的簡短或指代型追問。"""
+    stripped = user_input.strip()
+    if not stripped or len(stripped) > 28:
+        return False
+    return bool(_FOLLOWUP_TRIGGER_RE.search(stripped))
+
+
+def resolve_followup_context(
+    user_input: str,
+    last_topic_query: str | None,
+    last_topic_category: str | None,
+) -> tuple[str, str, str | None]:
+    """C10-02 UI 層輕量上下文補足（方案 A，不呼叫額外 LLM）。
+
+    Returns:
+        (action, query_for_agent, clarify_message)
+        action 為 "AS_IS" / "REWRITE" / "CLARIFY_AMBIGUOUS"
+    """
+    stripped = user_input.strip()
+    redacted_input = pii_redact(stripped).redacted_text
+    detected_topic = _detect_topic_category(stripped)
+
+    # 完整獨立問句或已具備明確新主題（非極短「那X呢？」式追問），不進行改寫
+    if detected_topic is not None:
+        is_short_dim_followup = (
+            len(stripped) <= 10
+            and bool(re.match(r"^(?:那|如果).{1,8}呢[？?]?$", stripped))
+            and last_topic_query is not None
+            and last_topic_category == detected_topic
+        )
+        if not is_short_dim_followup:
+            return ("AS_IS", user_input, None)
+
+    if not _is_short_followup(stripped):
+        return ("AS_IS", user_input, None)
+
+    if not last_topic_query or not last_topic_category:
+        msg = (
+            _AMBIGUOUS_DEADLINE_CLARIFY_MSG
+            if _DEADLINE_REF_RE.search(stripped)
+            else _AMBIGUOUS_NO_TOPIC_CLARIFY_MSG
+        )
+        return ("CLARIFY_AMBIGUOUS", user_input, msg)
+
+    # 若追問涉及「期限／逾期」，檢查現有主題是否與期限相關（例如免運門檻不含期限，須先澄清）
+    if _DEADLINE_REF_RE.search(stripped) and not (
+        last_topic_category == "return" or _TOPIC_HAS_DEADLINE_RE.search(last_topic_query)
+    ):
+        return ("CLARIFY_AMBIGUOUS", user_input, _AMBIGUOUS_DEADLINE_CLARIFY_MSG)
+
+    safe_topic = pii_redact(last_topic_query).redacted_text
+    supplemented = f"{safe_topic} {redacted_input}".strip()
+    return ("REWRITE", supplemented, None)
+
+
+def reset_conversation_context() -> None:
+    """清除當前 Session 之對話歷史與一般多輪主題狀態，不影響其他 Session。"""
+    st.session_state["messages"] = [
+        {
+            "role": "assistant",
+            "content": INITIAL_GREETING,
+            "status": None,
+            "citations": (),
+            "ticket_id": None,
+            "trace_summary": None,
+        }
+    ]
+    st.session_state["prev_response"] = None
+    st.session_state["handoff_done"] = False
+    st.session_state["pending_clarification"] = None
+    st.session_state["last_topic_query"] = None
+    st.session_state["last_topic_category"] = None
 
 
 @st.cache_resource
@@ -368,6 +477,12 @@ def init_session_state(
     if "pending_clarification" not in st.session_state:
         st.session_state["pending_clarification"] = None
 
+    if "last_topic_query" not in st.session_state:
+        st.session_state["last_topic_query"] = None
+
+    if "last_topic_category" not in st.session_state:
+        st.session_state["last_topic_category"] = None
+
 
 def _render_status_badge(status: str | None) -> None:
     if status == "ANSWERED":
@@ -471,6 +586,7 @@ def main() -> None:
             pending = st.session_state.get("pending_clarification")
             should_call_agent = True
             query_for_agent = user_input
+            used_followup_rewrite = False
 
             if pending is not None:
                 clarify_cls = classify_clarify_input(
@@ -528,6 +644,36 @@ def main() -> None:
                     st.session_state["pending_clarification"] = None
                     pending = None
 
+            if should_call_agent and pending is None:
+                # C10-02：先檢查原始輸入之高優先安全與意圖路由，避免被上下文改寫掩蓋
+                raw_intent = classify_intent(user_input)
+                if raw_intent.route in ("SENSITIVE", "REFUSE", "HANDOFF", "CLARIFY"):
+                    query_for_agent = user_input
+                    if raw_intent.route == "HANDOFF":
+                        st.session_state["last_topic_query"] = None
+                        st.session_state["last_topic_category"] = None
+                else:
+                    ctx_action, resolved_q, clarify_msg = resolve_followup_context(
+                        user_input,
+                        st.session_state.get("last_topic_query"),
+                        st.session_state.get("last_topic_category"),
+                    )
+                    if ctx_action == "CLARIFY_AMBIGUOUS" and clarify_msg:
+                        should_call_agent = False
+                        st.session_state["messages"].append(
+                            {
+                                "role": "assistant",
+                                "content": clarify_msg,
+                                "status": "CLARIFY",
+                                "citations": (),
+                                "ticket_id": None,
+                                "trace_summary": None,
+                            }
+                        )
+                    elif ctx_action == "REWRITE":
+                        query_for_agent = resolved_q
+                        used_followup_rewrite = True
+
             if should_call_agent:
                 try:
                     response = st.session_state["agent"].process(query_for_agent)
@@ -553,6 +699,17 @@ def main() -> None:
                             }
                     else:
                         st.session_state["pending_clarification"] = None
+                        # 更新一般多輪主題上下文（僅保存已遮蔽使用者問句，絕不保存 LLM 回答）
+                        trace = response.trace if isinstance(response.trace, dict) else {}
+                        route_taken = trace.get("route")
+                        if route_taken == "RETRIEVE":
+                            new_cat = _detect_topic_category(user_input)
+                            if new_cat is not None:
+                                st.session_state["last_topic_query"] = redacted_display
+                                st.session_state["last_topic_category"] = new_cat
+                            elif used_followup_rewrite and st.session_state.get("last_topic_category"):
+                                # 延續既有主題，保留原主題分類
+                                pass
                     _append_assistant_output(response, formatted)
                     if (
                         response.status == "CLARIFY"
@@ -617,6 +774,17 @@ def main() -> None:
                         "trace_summary": None,
                     }
                 )
+            st.rerun()
+
+
+    if (
+        st.session_state.get("last_topic_category") is not None
+        and st.session_state.get("pending_clarification") is None
+        and not st.session_state.get("handoff_done", False)
+        and not (prev_resp is not None and prev_resp.status in ("ABSTAIN", "HANDOFF"))
+    ):
+        if st.sidebar.button("新對話", key="new_chat_btn"):
+            reset_conversation_context()
             st.rerun()
 
 

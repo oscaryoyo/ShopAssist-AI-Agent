@@ -66,7 +66,11 @@ _ORDERED_RULES: tuple[_Rule, ...] = (
         rule_id="3-1",
         route="HANDOFF",
         reason_code="USER_REQUEST",
-        pattern=re.compile(r"真人|客服人員|真實客服|人工客服|接真人|轉人工|轉接客服"),
+        pattern=re.compile(
+            r"真人|客服人員|真實客服|人工客服|接真人|轉人工|轉接客服"
+            r"|(?:幫我|我要|我想|請(?:直接|協助|幫我)?|協助|申請|直接|立即).{0,8}取消(?:這筆|該筆|這個|我的|此)?訂單"
+            r"|取消我的訂單"
+        ),
     ),
     _Rule(
         rule_id="3-2",
