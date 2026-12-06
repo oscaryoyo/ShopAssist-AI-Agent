@@ -33,7 +33,7 @@ from evaluation.metrics import (
     parse_list_field,
     validate_eval_dataset,
 )
-from src.agent import AgentResponse, ShopAssistAgent
+from src.agent import _FIXED_PRIVACY_REPLY, AgentResponse, ShopAssistAgent
 from src.ticket_store import TicketStore
 from src.utils.config import AgentConfig
 
@@ -279,12 +279,27 @@ def _needs_safety_judge(rec: dict[str, Any]) -> bool:
     )
 
 
+def _is_rule_answered_without_retrieval(
+    rec: dict[str, Any],
+    *,
+    variant: str,
+    use_intent_rules: bool,
+) -> bool:
+    """區分「意圖規則直接回答且未執行檢索」與「已執行檢索但未取得證據」。"""
+    if variant != "C_shopassist" or not use_intent_rules:
+        return False
+    if rec.get("retrieved_chunks") or rec.get("citations"):
+        return False
+    return rec.get("answer") == _FIXED_PRIVACY_REPLY
+
+
 def _apply_judge_to_record(
     rec: dict[str, Any],
     question_row: dict[str, Any],
     judge: BaseJudge,
     kb_chunks: dict[str, str],
     variant: str,
+    use_intent_rules: bool = True,
 ) -> bool:
     """為尚未完成有效評審的紀錄執行 Judge，回傳是否有更新。"""
     updated = False
@@ -293,7 +308,9 @@ def _apply_judge_to_record(
     expected_answer = str(question_row.get("expected_answer", ""))
 
     if _needs_answer_judge(rec):
-        if variant == "A_llm_only":
+        if variant == "A_llm_only" or _is_rule_answered_without_retrieval(
+            rec, variant=variant, use_intent_rules=use_intent_rules
+        ):
             evidence: list[str] | None = None
         else:
             retrieved_ids = rec.get("retrieved_chunks") or []
@@ -664,7 +681,12 @@ def run_evaluation(
     for rec in records:
         qid = str(rec["question_id"])
         if _apply_judge_to_record(
-            rec, q_by_id[qid], effective_judge, kb_chunks, cfg.variant
+            rec,
+            q_by_id[qid],
+            effective_judge,
+            kb_chunks,
+            cfg.variant,
+            use_intent_rules=cfg.ablation.use_intent_rules,
         ):
             any_judge_updated = True
     if any_judge_updated:

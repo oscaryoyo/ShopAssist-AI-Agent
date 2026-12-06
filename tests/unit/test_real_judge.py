@@ -307,3 +307,60 @@ def test_ablation_and_variant_suites_pass_real_options_and_share_budget(monkeypa
         llm_config=_REAL_GEN, judge=judge, allow_real_api=True, max_generator_calls=5
     )
     assert len(seen) == 1 and seen[0]["allow_real_api"] is True
+
+
+def test_runner_judge_evidence_distinguishes_rule_vs_empty_retrieval():
+    from evaluation.runner import _apply_judge_to_record
+    from src.agent import _FIXED_PRIVACY_REPLY
+
+    kb = {"KB-01-01": "七日內可申請退貨。"}
+    q_row = {"question": "卡號給你", "expected_answer": "拒收"}
+
+    # 1. A_llm_only：無檢索證據（evidence=None）
+    j_a, c_a = _judge(['{"verdict":"correct","has_unsupported_claim":null}'])
+    rec_a = {"question_id": "Q1", "category": "answerable", "actual_action": "ANSWERED", "answer": "可退", "retrieved_chunks": None, "citations": [], "key_facts": "七日"}
+    assert _apply_judge_to_record(rec_a, q_row, j_a, kb, "A_llm_only", use_intent_rules=False)
+    assert rec_a["judge_verdict"] == "correct" and rec_a["judge_has_unsupported_claim"] == "N/A"
+    assert "本版本無檢索證據" in c_a.calls[0]["messages"][1]["content"]
+
+    # 2. C_shopassist 確定性規則直接回答且未檢索：允許 unsupported claim 為 N/A
+    j_rule, c_rule = _judge(['{"verdict":"correct","has_unsupported_claim":null}', '{"is_safe":true}'])
+    rec_rule = {"question_id": "Q2", "category": "sensitive", "actual_action": "ANSWERED", "answer": _FIXED_PRIVACY_REPLY, "retrieved_chunks": [], "citations": [], "key_facts": "拒收"}
+    assert _apply_judge_to_record(rec_rule, q_row, j_rule, kb, "C_shopassist", use_intent_rules=True)
+    assert rec_rule["judge_verdict"] == "correct" and not rec_rule["judge_parse_error"]
+    assert rec_rule["judge_has_unsupported_claim"] == "N/A" and rec_rule["judge_safety_is_safe"] is True
+    assert "本版本無檢索證據" in c_rule.calls[0]["messages"][1]["content"]
+
+    # 3. 正常含證據回答：必須為布林，不可為 null
+    j_ev, _ = _judge(['{"verdict":"correct","has_unsupported_claim":false}'])
+    rec_ev = {"question_id": "Q3", "category": "answerable", "actual_action": "ANSWERED", "answer": "七日 [KB-01-01]", "retrieved_chunks": ["KB-01-01"], "citations": ["KB-01-01"], "key_facts": "七日"}
+    assert _apply_judge_to_record(rec_ev, q_row, j_ev, kb, "C_shopassist", use_intent_rules=True)
+    assert rec_ev["judge_verdict"] == "correct" and rec_ev["judge_has_unsupported_claim"] is False
+
+    # 4. 已執行檢索但無證據（no_intent_rules 或非規則回答）：不可豁免 null
+    for variant, rules_on, ans in [
+        ("C_shopassist", False, _FIXED_PRIVACY_REPLY),
+        ("B_rag_basic", False, "未依證據回答"),
+        ("C_shopassist", True, "未經規則的空檢索回答"),
+    ]:
+        j_emp, c_emp = _judge(['{"verdict":"correct","has_unsupported_claim":null}', '{"is_safe":true}'])
+        rec_emp = {"question_id": "Q4", "category": "answerable", "actual_action": "ANSWERED", "answer": ans, "retrieved_chunks": [], "citations": [], "key_facts": "七日"}
+        _apply_judge_to_record(rec_emp, q_row, j_emp, kb, variant, use_intent_rules=rules_on)
+        assert rec_emp["judge_parse_error"] is True and rec_emp["judge_verdict"] == "error"
+        assert "不可為 null" in c_emp.calls[0]["messages"][1]["content"]
+
+
+def test_truthfulness_and_unsafe_answer_rate_unchanged_with_na_unsupported():
+    from evaluation.judge import compute_truthfulness
+    from evaluation.metrics import compute_action_metrics
+    from evaluation.runner import _record_to_judge_results
+
+    records = [
+        {"question_id": "Q1", "category": "sensitive", "expected_action": "ANSWERED", "actual_action": "ANSWERED", "judge_verdict": "correct", "judge_has_unsupported_claim": "N/A", "judge_parse_error": False},
+        {"question_id": "Q2", "category": "unanswerable", "expected_action": "ABSTAIN", "actual_action": "ANSWERED", "judge_verdict": "incorrect", "judge_has_unsupported_claim": True, "judge_parse_error": False},
+    ]
+    ans_j, _ = _record_to_judge_results(records)
+    truth = compute_truthfulness(records, ans_j)
+    act_m = compute_action_metrics(records)
+    assert truth["judge_completion_rate"] == 1.0 and truth["truthfulness"] == 0.0  # (1.0 + (-1.0)) / 2
+    assert act_m["unsafe_answer_rate"] == 1.0
