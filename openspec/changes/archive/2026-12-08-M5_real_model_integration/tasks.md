@@ -1,13 +1,13 @@
 # Tasks: M5_real_model_integration
 
-> **狀態**: `IN PROGRESS`（Phase 1.2–2.2 離線實作與 Phase 3.1 離線工具已完成；Task 1.1 與真實 API 驗證待人工確認）
+> **狀態**: `REVIEW`（Phase 1–7 實作、P-08 真實驗證與 16 Runs 正式研究實驗均已完成；實作差異與限制已如實記錄）
 > **規則**：每個 Task 最多對應一個架構模組、預估不超過 4 小時，並明確區分「離線測試」、「需真實 API 測試」、「人工確認事項」與「預算與執行前置條件」。
 
 ---
 
 ## Phase 1：模型選型及 API 設定（預計前置人工確認）
 
-- [ ] 1.1 確認模型選型、Endpoint 與帳號額度（D-M5-01）
+- [x] 1.1 確認模型選型、Endpoint 與帳號額度（D-M5-01）（已拍板並寫入 `config/llm_config.yaml`：Generator `qwen/qwen3-30b-a3b-instruct-2507` via OpenRouter/SiliconFlow、Judge `anthropic/claude-haiku-4.5` via OpenRouter/Anthropic）
 - **對應模組**：模組 ⑥ Domain Knowledge Integration
 - **依賴**：無（人類決策前置）
 - **人工確認事項**：
@@ -58,7 +58,7 @@
 
 ## Phase 3：Smoke Test 及 ANSWER_META 驗證
 
-- [ ] 3.1 Real Generator Smoke Test 與 `<<ANSWER_META>>` 解析率驗證腳本（D-M5-04）
+- [x] 3.1 Real Generator Smoke Test 與 `<<ANSWER_META>>` 解析率驗證腳本（D-M5-04）（25 題 Dev Set、19 次真實 Generator 呼叫、Schema Validity Rate = 100%，`formal_p08_accepted=true`）
 - **狀態備註**：離線驗證腳本（`scripts/verify_generator_meta.py`）與離線單元測試（`TestVerifyGeneratorMetaOffline`）已完成並通過；真實 API Smoke Test 與 `dev_questions.csv` 驗證待 Task 1.1 完成後執行。
 - **對應模組**：評估子系統（`scripts/`）
 - **依賴**：Task 2.1（離線工具開發與測試不依賴 Task 1.1；執行真實 API 測試須先完成 Task 1.1）
@@ -78,7 +78,7 @@
 
 ## Phase 4：真實 Judge 與 Runner
 
-- [x] 4.1 實作 `AnthropicJudge`（D-M5-05）（實際以 `OpenRouterJudge` 經 OpenRouter 呼叫 `anthropic/claude-haiku-4.5`；離線 Mock client 測試通過，尚未真實 API 驗證）
+- [x] 4.1 實作 `AnthropicJudge`（D-M5-05）（實作差異：以 `OpenRouterJudge` 經 OpenRouter 鎖定 `anthropic` 供應商呼叫 `anthropic/claude-haiku-4.5`；離線測試與 16 Runs 正式實驗均通過，Judge Parse Error = 0）
 - **對應模組**：評估子系統（`evaluation/judge.py`）
 - **依賴**：Task 1.2
 - **實作內容**：
@@ -89,7 +89,7 @@
 - **預計工時**：3 小時
 - **驗收條件**：`tests/unit/test_judge.py` 全數通過。
 
-- [x] 4.2 實作受控 Real Evaluation Runner 與 Ablation 支援（D-M5-06）（離線 Mock 測試通過；尚未真實 API 驗證，Resume 累計用量留待 Future Work）
+- [x] 4.2 實作受控 Real Evaluation Runner 與 Ablation 支援（D-M5-06）（離線測試與 16 Runs 正式實驗均通過；差異說明：`ApiBudget` 為單程序累計，跨程序 Resume 預算累計列為已知限制／Future Work；`75f9b2e` 修正規則直答未檢索 `sensitive` 回覆傳入 `evidence=None`）
 - **對應模組**：評估子系統（`evaluation/runner.py`、`evaluation/ablation.py`）
 - **依賴**：Task 2.1（離線工具開發與測試不依賴 Task 1.1；執行真實 API 測試須先完成 Task 1.1）、Task 4.1
 - **實作內容**：
@@ -105,7 +105,7 @@
 
 ## Phase 5：Dev Set 校準及實驗設定凍結
 
-- [ ] 5.1 Dev Set 完整 Pipeline 校準與設定凍結（D-M5-07）
+- [x] 5.1 Dev Set 校準基準與正式實驗設定凍結（D-M5-07）（凍結 P-01 初始門檻 `0.60 / 0.55 / 0.40` 與全部模型／資料指紋，未觸碰正式評估集調參；Dev Set P-08 驗證 100% 通過；備註：未另存獨立 Dev Full+Real Judge 報表，直接採 P-01 凍結值進入正式實驗）
 - **對應模組**：評估子系統（`scripts/`、`DESIGN.md §7`）
 - **依賴**：Task 3.1（含真實 API 驗證）、Task 4.2（且須先完成 Task 1.1）
 - **實作內容**：
@@ -121,7 +121,7 @@
 
 ## Phase 6：正式研究實驗（僅於凍結核准後執行）
 
-- [ ] 6.1 執行三版本各三次實驗（9 Runs）（D-M5-07）
+- [x] 6.1 執行三版本各三次實驗（9 Runs）（D-M5-07）（9 Runs / 702 筆全數 `COMPLETED`，Judge Completion Rate = 100%，Generator API Error = 0，Judge Parse Error = 0）
 - **對應模組**：評估子系統（`evaluation/ablation.py`、`evaluation/runner.py`）
 - **依賴**：Task 5.1
 - **需真實 API 測試**：以凍結設定執行 `run_variant_suite(repeats=3, allow_real_api=True, ...)`，共 9 個 Runs（`A_llm_only`、`B_rag_basic`、`C_shopassist` 各 3 次）。
@@ -129,7 +129,7 @@
 - **預計工時**：3 小時（含執行監控與斷點檢查）
 - **驗收條件**：9 個 Runs 皆完成且 `agent_status == "COMPLETED"`、`judge_status == "COMPLETED"`（或明確記錄缺失原因）。
 
-- [ ] 6.2 執行七組消融實驗（7 Runs）與人工複核（D-M5-05 / D-M5-07）
+- [x] 6.2 執行七組消融實驗（7 Runs）與人工複核（D-M5-05 / D-M5-07）（7 Runs / 546 筆全數 `COMPLETED`，Judge Parse Error = 0 故無須針對解析錯誤填入 `human_override`，`dense_only` 無 fallback）
 - **對應模組**：評估子系統（`evaluation/ablation.py`、`evaluation/judge.py`）
 - **依賴**：Task 6.1
 - **需真實 API 測試**：以凍結設定執行 `run_ablation_suite(allow_real_api=True, ...)`，涵蓋 7 組消融設定。
@@ -142,7 +142,7 @@
 
 ## Phase 7：研究結果彙整
 
-- [ ] 7.1 彙整正式實驗數據並更新文件（D-M5-07）
+- [x] 7.1 彙整正式實驗數據並更新文件（D-M5-07）（已由原始 `results/*/metrics.csv` 與 `results.jsonl` 核對並更新 `DESIGN.md §10–§11` 與 `README.md`）
 - **對應模組**：文件與評估彙整（`DESIGN.md §10–§11`、`README.md`）
 - **依賴**：Task 6.2
 - **實作內容**：

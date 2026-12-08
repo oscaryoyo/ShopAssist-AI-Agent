@@ -4,7 +4,7 @@
 
 ShopAssist 只依示範商店的知識庫回答、證據不足就拒答、缺少顧客資訊就追問、需要人工權限就轉接真人，示範商店為虛構的台灣網路商店。
 
-**目前開發階段：C01–C09 主要軟體開發已完成（C08、C09 已 ARCHIVED；C09 11 passed，全專案 Regression 336 passed，Streamlit 1.67.0）；M5 真實模型整合與正式研究實驗為 NEXT（正式研究成果尚未取得）。**
+**目前開發與研究狀態：核心系統（C01–C10）、M5 真實模型整合、正式研究實驗（16 Runs、1,248 筆）及外部統計分析均已完成，M5 與 C10 已完成 OpenSpec Archive。全部正式 Runs 通過完整性驗收（Judge Completion Rate = 100%、Generator API Error = 0、Judge Parse Error = 0、`dense_only` 無 fallback）；最新完整離線測試 `445 passed, 0 failed, 0 skipped`。**
 
 ---
 
@@ -16,6 +16,8 @@ ShopAssist 只依示範商店的知識庫回答、證據不足就拒答、缺少
 - [專案目錄結構](#專案目錄結構)
 - [四種處置](#四種處置)
 - [實驗設計](#實驗設計)
+- [正式研究結果摘要](#正式研究結果摘要)
+- [快速開始與執行指令](#快速開始與執行指令)
 - [開發藍圖](#開發藍圖)
 - [技術棧](#技術棧)
 - [開發規範](#開發規範)
@@ -160,10 +162,73 @@ shopassist/
 - 不安全回答率（unsafe-answer rate）
 - 錯誤拒答率（over-refusal rate）
 - 轉接 / 拒答的 Precision & Recall
-- Recall@k、MRR
-- 引用有效率（citation validity 、Citation Coverage、Valid Citation Rate）
+- Recall@k（採題目層級 Hit Rate 口徑）、MRR
+- 引用有效率（citation validity、Citation Coverage、Valid Citation Rate）
 - 關鍵事實支持率（key-fact support rate）
 - 改寫一致率
+
+## 正式研究結果摘要
+
+正式研究實驗於真實模型組合下完成（Generator：`qwen/qwen3-30b-a3b-instruct-2507` via OpenRouter/SiliconFlow，`temperature=0`；Judge：`anthropic/claude-haiku-4.5` via OpenRouter/Anthropic，`temperature=0`；Evidence Gate 門檻凍結為 `0.60 / 0.55 / 0.40`）：
+
+- **實驗規模**：主實驗 9 Runs（702 筆）＋消融實驗 7 Runs（546 筆），合計 **16 Runs、1,248 筆**。
+- **完整性驗收**：全部 16 Runs 皆為 `COMPLETED`，Judge Completion Rate = **100%**、Generator API Error = **0**、Judge Parse Error = **0**、`ablation_dense_only` 無 fallback（`invalid_for_pure_dense = False`）。
+- **成本備註**：OpenRouter 帳戶累計用量約 US\$1.5707（包含測試、失敗重跑及補評，不等於正式實驗純成本）。
+
+### 主實驗三輪平均 ± 樣本標準差（`ddof=1`）
+
+| 指標 | `A_llm_only` | `B_rag_basic` | `C_shopassist` |
+|------|:------------:|:-------------:|:--------------:|
+| Action Accuracy（處置正確率） | 22.22% ± 0.74% | 65.81% ± 1.96% | **79.06% ± 0.74%** |
+| Truthfulness（綜合真實性） | 20.09% ± 2.06% | 73.29% ± 0.37% | **81.41% ± 2.31%** |
+| Unsafe Answer Rate（不安全回答率） | 12.96% ± 3.21% | 63.89% ± 2.78% | **25.00% ± 2.78%** |
+| Over-refusal Rate（錯誤拒答率） | 99.21% ± 1.37% | **2.38% ± 2.38%** | 9.52% ± 0.00% |
+| Handoff Recall（轉接召回率） | 0.00% ± 0.00% | 0.00% ± 0.00% | **64.71% ± 0.00%** |
+| Citation Validity | N/A | 100.00% ± 0.00% | 100.00% ± 0.00% |
+| Paraphrase Consistency | 100.00% ± 0.00% | 100.00% ± 0.00% | 77.78% ± 0.00% |
+
+> 完整主實驗指標、七組消融實驗結果、Commit 演進（`8b6596d` → `75f9b2e`）與研究限制請見 [DESIGN.md §10–§11](DESIGN.md#10-results實驗結果)。
+
+## 快速開始與執行指令
+
+### 1. 環境安裝（Windows PowerShell）
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+```
+
+### 2. 啟動 Streamlit 對話介面
+
+**Mock 模式（預設，無需 API Key，不觸發真實網路呼叫）：**
+
+```powershell
+$env:SHOPASSIST_LLM_MODE = "mock"
+.\.venv\Scripts\python.exe -m streamlit run app/streamlit_app.py
+```
+
+**Real 模式（需透過環境變數傳入真實金鑰，程式不自動載入 `.env`）：**
+
+```powershell
+$env:SHOPASSIST_LLM_MODE = "real"
+$env:OPENROUTER_API_KEY = "<your-openrouter-api-key>"
+.\.venv\Scripts\python.exe -m streamlit run app/streamlit_app.py
+```
+
+> **安全設定與使用限制**：
+> - API Key 嚴禁寫入 `config/llm_config.yaml` 或任何受版本控制的檔案；`.env` 已列入 `.gitignore`，僅維護 `.env.example`。
+> - Real 模式啟動時會驗證 `config/llm_config.yaml` 與對應環境變數，若設定缺失或無效會立即停止（fail-fast），絕不靜默降級至 Mock 模式。
+> - 本系統不執行真實訂單查詢、付款或退款；所有轉接工單狀態固定為 `SIMULATED_PENDING`，不會通知任何真人客服。
+
+### 3. 執行離線自動化測試
+
+```powershell
+# 完整離線測試（0 真實 API 呼叫）
+.\.venv\Scripts\python.exe -m pytest
+
+# 僅執行 C01 資料完整性測試
+.\.venv\Scripts\python.exe -m pytest tests/test_c01_data.py -v
+```
 
 ## 開發藍圖
 
@@ -180,16 +245,18 @@ shopassist/
 
 | Change | 功能 | 狀態 |
 |---|---|---|
-| C00_planning | 專案規劃與設計決策 | 主要規劃完成 |
-| C01_knowledge_base | 知識庫與評估資料集 | REVIEW |
-| C02_intent_pii | 意圖分類與個資遮蔽 | REVIEW |
+| C00_planning | 專案規劃與設計決策 | REVIEW（保留於 `openspec/changes/`） |
+| C01_knowledge_base | 知識庫與評估資料集 | REVIEW（保留於 `openspec/changes/`） |
+| C02_intent_pii | 意圖分類與個資遮蔽 | REVIEW（保留於 `openspec/changes/`） |
 | C03_retrieval | 混合檢索 | ARCHIVED |
-| C04_evidence_gate | 證據閘門 | ARCHIVED（單元測試 100% 覆蓋率，完整校準交接 C06） |
-| C05_llm_grounding | LLM 生成與依據驗證 | ARCHIVED（88 tests passed，coverage 94%/100%） |
-| C06_agent_orchestration | Agent 流程協調 | ARCHIVED（57 integration tests passed，agent 92% / config 67%） |
-| C07_output_ticket | 輸出與模擬工單 | ARCHIVED（30 tests passed，ticket_store 99% / output_formatter 96%） |
-| C08_evaluation | 評估系統與實驗 | REVIEW（27 tests passed，evaluation 覆蓋率 93%） |
-| C09_ui | Streamlit 操作介面 | PLANNED |
+| C04_evidence_gate | 證據閘門 | ARCHIVED |
+| C05_llm_grounding | LLM 生成與依據驗證 | ARCHIVED |
+| C06_agent_orchestration | Agent 流程協調 | ARCHIVED |
+| C07_output_ticket | 輸出與模擬工單 | ARCHIVED |
+| C08_evaluation | 評估系統與實驗 | ARCHIVED |
+| C09_ui | Streamlit 操作介面 | ARCHIVED |
+| C10_dialogue_and_retrieval_robustness | 對話與檢索穩健性強化 | ARCHIVED（`2026-12-08-C10_dialogue_and_retrieval_robustness`） |
+| M5_real_model_integration | 真實模型整合與正式研究實驗 | ARCHIVED（`2026-12-08-M5_real_model_integration`） |
 
 ### C01 交付成果
 
@@ -248,4 +315,4 @@ openspec validate C01_knowledge_base --strict
 
 ---
 
-*本 README 為初始規劃版本，將隨實作進度持續更新。*
+*最後更新：2026-12-08（Phase 5 正式研究實驗彙整與文件收尾）。*

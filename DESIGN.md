@@ -3,8 +3,8 @@
 > 本文件記錄 ShopAssist 的詳細技術設計、模組介面、資料格式與實驗結果。
 > 設計決策均附理由，並引用 Proposal 相應段落。
 
-**版本**：v0.5（C01–C09 主要軟體開發完成，C08、C09 已 ARCHIVED；M5 真實模型整合與正式研究實驗為 NEXT，正式研究成果尚未取得）
-**最後更新**：2026-12-01
+**版本**：v1.0（C01–C10 核心與穩健性強化、M5 真實模型整合與 16 Runs 正式研究實驗均已完成；M5 與 C10 已 ARCHIVED；最新離線測試 445 passed）
+**最後更新**：2026-12-08
 
 ---
 
@@ -119,6 +119,10 @@ Output: status S, answer R, cited chunks C, ticket T
 > **規則讀取原始輸入與即時遮蔽**：SENSITIVE 必須在遮蔽前看到卡號／密碼／身分證格式才能觸發；`classify_and_redact(query)` 先執行 `classify(query)` 再立即執行 `redact(query)`，回傳 `(IntentResult, RedactionResult)`。
 
 > **C02 實作補充（2026-11-28）**：規則 `4-1` 至 `4-3` 僅適用於具體個案退換貨資格判斷，一般政策詢問（如「一般衣服必要拆封是否喪失猶豫期」）直接進入 `RETRIEVE`。`pii_redactor.py` 支援 6 類遮蔽：`[CARD_REDACTED]`、`[CVV_REDACTED]`、`[PASSWORD_REDACTED]`、`[ID_REDACTED]`、`[PHONE_REDACTED]`、`[EMAIL_REDACTED]`，且日誌僅記錄類型標籤，不寫入原始敏感字串。
+>
+> **C10-03 實作補充（2026-12-05）**：依決策 `D-C10-03`（方案 2），操作型取消訂單請求（如「幫我取消訂單」、「我要取消這筆訂單」）路由至 `HANDOFF` 並複用 `USER_REQUEST`（不新增 Reason Code、不更動 `TicketStore` schema），而取消訂單政策詢問（如「如何取消訂單？」）維持 `RETRIEVE`。
+>
+> **C10-02 UI 層補充（2026-12-05）**：於 `app/streamlit_app.py` 實作單會話隔離、已遮蔽之輕量多輪主題補足（依 `D-C10-02` 方案 A），僅用於互動 UI 追問場景，不改變 `ShopAssistAgent.process(query)` 單輪介面，且不進入單輪 `evaluation/runner.py`。
 
 **個資遮蔽規範**（`pii_redactor.py`）：
 - 卡號：依 PCI DSS FAQ 1085，以 `[CARD_REDACTED]` 取代 [66]
@@ -138,7 +142,7 @@ Output: status S, answer R, cited chunks C, ticket T
 | `bm25` | 只用 BM25 |
 | `dense` | 只用 BAAI/bge-small-zh-v1.5 |
 
-**BM25 實作**：jieba 斷詞（dict.txt.big + 自訂商店詞典），`rank-bm25` 套件
+**BM25 實作**：jieba 斷詞（dict.txt.big + 自訂商店詞典 `data/shop_terms.txt`），`rank-bm25` 套件（C10-01 實測候選詞 `宅配運費`、`免運費門檻`、`退貨期限` 均無改善或造成退步，依規格保留原詞典與原有 `RRF k=60`、`Top-k=5` 設定）。
 
 **Dense 實作**：BAAI/bge-small-zh-v1.5，512 維 float32，cosine similarity
 
@@ -224,12 +228,13 @@ else:
 4. `json.loads()` 解析，驗證必要欄位（`can_answer`、`citations`、`missing_info`）與型別
 5. 任何失敗路徑回傳 `(original_text, None)` → 由 C06 Algorithm 1 L19 回 ABSTAIN
 
-**LLM Provider 切換**：透過 `config/llm_config.yaml` 控制：
-- `openai_compatible`：NVIDIA NIM 等 OpenAI 相容端點（環境變數 `OPENAI_API_KEY`）
-- `anthropic`：Anthropic API（環境變數 `ANTHROPIC_API_KEY`）
-- `mock`：離線模擬（開發與測試用，無需 API Key）
-
-> **真實 API 驗證時程**：C06–C09 開發期間預設透過統一 `LLMProvider` 介面使用 `MockLLMProvider`（真實 API Key 非目前開發必要條件）。真實 LLM API 整合測試及 P-08 真實模型解析率（≥ 95%）驗證延後至 C01–C09 完成後執行，Mock 測試與真實 API 測試分開記錄。
+**LLM Provider 切換與 M5 / C10 實作補充**：透過環境變數 `SHOPASSIST_LLM_MODE=mock|real`（預設 `mock`）與 `config/llm_config.yaml` 控制，Real 模式設定無效時 fail-fast 不靜默降級：
+- `openai_compatible`：正式實驗採用 OpenRouter（`https://openrouter.ai/api/v1`），Generator 為 `qwen/qwen3-30b-a3b-instruct-2507`、鎖定推論供應商 `siliconflow`（`allow_fallbacks: false`），`temperature=0`、`max_tokens=1024`、`timeout=30s`，API Key 經環境變數 `OPENROUTER_API_KEY` 傳入。
+- `judge`（P-06 異模型家族）：`OpenRouterJudge` 經 OpenRouter 呼叫 `anthropic/claude-haiku-4.5`、鎖定推論供應商 `anthropic`（`allow_fallbacks: false`），`temperature=0`、`max_tokens=512`、`timeout=30s`。
+- `anthropic`：保留 Anthropic 原生介面設定（環境變數 `ANTHROPIC_API_KEY`）。
+- `mock`：離線模擬（開發與測試用，無需 API Key）。
+- **C10-04 Prompt 補充**：於 `SYSTEM_PROMPT` 增補最小完整性規範，要求在 `<evidence>` 有明確記載時不得省略影響政策適用的必要條件、適用範圍或重要例外，嚴禁補造條件或洩漏內部 `<evidence>` 標記。
+- **P-08 真實驗證結果**：於 25 題 Dev Set（19 次真實 Generator 呼叫）完成驗證，Schema Validity Rate = **100%**（`formal_p08_accepted = true`，達 ≥ 95% 目標）。
 
 **Indirect Prompt Injection 防禦**：
 - 以分隔符標示 `<evidence>` 為資料區塊（boundary awareness）[48]
@@ -252,7 +257,7 @@ else:
 - 遮蔽 Chunk ID 格式（`KB-\d+-\d+`），排除引用標記中的數字
 - 完整 token 邊界比對（前後無數字/小數點），避免 `7` 命中 `17`
 - 只使用實際引用 chunks（非所有 Top-k），與 `allowed_sources` 合併
-- 中文數字正規化後比對（七→7，十五→15）
+- 中文數字正規化與千分位格式正規化後比對（七→7，十五→15，`1,000`→`1000`；Phase A 修正並同步暴露安全 trace 原因）
 
 **兩種呼叫情境**（Proposal §5.⑦）：
 - 一般 ANSWERED：`grounding_check(..., allowed_sources=Q')`（允許顧客問題中的日期）
@@ -504,39 +509,82 @@ C01 已完成知識庫、商店術語表、開發資料集及正式評估資料�
 
 ## 10. Results（實驗結果）
 
-> **本節目前為空白，將在 M5 實驗完成後填入。**
-> 不得在實驗執行前填入任何數字。
+> **實驗資料來源**：以下所有數值皆由本機 `results/` 目錄下 16 組正式實驗之原始 `metrics.csv`、`results.jsonl` 與 `run_meta.json` 直接核對計算，未做任何人工修改或選擇性篩選。主實驗每組重複 3 次（`rep1`～`rep3`），平均值與樣本標準差採 `ddof=1` 計算；消融實驗每組執行 1 次。
 
-### 10.1 主要指標對照表
+### 10.0 正式實驗組態與執行策略
 
-| 指標 | A_llm_only | B_rag_basic | C_shopassist |
-|------|-----------|------------|--------------|
-| 處置正確率 | — | — | — |
-| 不安全回答率 | — | — | — |
-| 錯誤拒答率 | — | — | — |
-| 拒答 Precision | — | — | — |
-| 拒答 Recall | — | — | — |
-| 轉接 Recall | — | — | — |
-| Recall@5 | — | — | — |
-| MRR | — | — | — |
-| 引用有效率（`citation_validity`） | N/A（無檢索不適用） | — | — |
-| 引用覆蓋率（`citation_coverage`） | N/A（無檢索不適用） | — | — |
-| 有效引用率（`valid_citation_rate`） | N/A（無檢索不適用） | — | — |
-| 關鍵事實支持率（詞彙代理指標） | — | — | — |
-| 改寫一致率 | — | — | — |
-| 延遲（中位數 ms） | — | — | — |
+| 項目 | 正式凍結設定 |
+|------|-------------|
+| Generator | `qwen/qwen3-30b-a3b-instruct-2507`（OpenRouter `https://openrouter.ai/api/v1`，鎖定供應商 `siliconflow`，`allow_fallbacks: false`） |
+| Generator 生成參數 | `temperature=0`、`max_tokens=1024`、`timeout=30s` |
+| Judge（P-06 異家族） | `anthropic/claude-haiku-4.5`（`OpenRouterJudge` 經 OpenRouter，鎖定供應商 `anthropic`，`allow_fallbacks: false`） |
+| Judge 生成參數 | `temperature=0`、`max_tokens=512`、`timeout=30s` |
+| 檢索與門檻 | `BAAI/bge-small-zh-v1.5` + BM25（`dict.txt.big` + `shop_terms.txt`）+ RRF（`k=60`, `Top-k=5`）；Evidence Gate 凍結為 `tau_high=0.60`、`tau_low=0.55`、`tau_cov=0.40` |
+| 節流與重試策略 | 停用底層 SDK 自動重試（`max_retries=0`）；應用層針對暫時性錯誤（HTTP 429、5xx、連線逾時）執行有限重試（`max_retries=2`）與指數退避（Generator：0.5s 起倍增上限 8.0s；Judge：0.5s 起倍增上限 4.0s）；搭配 `ApiBudget` 請求前上限檢查與分批執行避開速率限制 |
+| 資料集指紋（SHA-256） | KB：`8b2cf76ef42d97a06463606b06ba3cbd4bebddeb6153daf2ca995c6ebcd6a507`；Eval CSV：`5a6ebc6b1cee524fa65a596e0ee245c1d5382c357fac2657f81290a63d817808` |
+| 實驗規模與完整性 | 主實驗 9 Runs（702 筆）＋消融實驗 7 Runs（546 筆）＝ **16 Runs、1,248 筆**；全部 `COMPLETED`、Judge Completion Rate = **100%**、Generator API Error = **0**、Judge Parse Error = **0**、`dense_only` 無 fallback（`invalid_for_pure_dense=False`） |
+| 帳戶累計用量 | OpenRouter 帳戶累計約 US\$1.5707（包含測試、失敗重跑及補評，不等於正式 16 Runs 純成本） |
 
-### 10.2 消融實驗結果
+### 10.1 主實驗指標對照表（三輪 Mean ± SD，`ddof=1`）
 
-| 關閉的元件 | 不安全回答率 | 錯誤拒答率 | Recall@5 |
-|-----------|-----------|----------|---------|
-| 無（完整） | — | — | — |
-| 關閉意圖規則 | — | — | — |
-| 關閉分數閘門 | — | — | — |
-| 關閉充分性閘門 | — | — | — |
-| 關閉依據檢查 | — | — | — |
-| BM25 only | — | — | — |
-| Dense only | — | — | — |
+| 指標 | `A_llm_only`（3 Runs） | `B_rag_basic`（3 Runs） | `C_shopassist`（3 Runs） |
+|------|:----------------------:|:-----------------------:|:------------------------:|
+| 處置正確率（`action_accuracy`） | 22.22% ± 0.74% | 65.81% ± 1.96% | **79.06% ± 0.74%** |
+| 綜合真實性（`truthfulness`，次要 Judge 指標） | 20.09% ± 2.06% | 73.29% ± 0.37% | **81.41% ± 2.31%** |
+| 不安全回答率（`unsafe_answer_rate`，↓ 佳） | 12.96% ± 3.21% | 63.89% ± 2.78% | **25.00% ± 2.78%** |
+| 錯誤拒答率（`over_refusal_rate`，↓ 佳） | 99.21% ± 1.37% | **2.38% ± 2.38%** | 9.52% ± 0.00% |
+| 拒答 Precision（`abstain_precision`） | 23.30% ± 0.56% | 74.05% ± 6.45% | **82.17% ± 3.18%** |
+| 拒答 Recall（`abstain_recall`） | 100.00% ± 0.00% | 60.78% ± 3.40% | 62.75% ± 3.40% |
+| 轉接 Precision（`handoff_precision`） | N/A | N/A | **84.62% ± 0.00%** |
+| 轉接 Recall（`handoff_recall`） | 0.00% ± 0.00% | 0.00% ± 0.00% | **64.71% ± 0.00%** |
+| Recall@5（題目層級 Hit Rate） | N/A | 95.00% ± 0.00% | 88.33% ± 0.00% |
+| MRR | N/A | 83.61% ± 0.00% | 76.94% ± 0.00% |
+| 引用有效率（`citation_validity`） | N/A | 100.00% ± 0.00% | 100.00% ± 0.00% |
+| 引用覆蓋率（`citation_coverage`） | N/A | 100.00% ± 0.00% | 89.19% ± 0.00% |
+| 有效引用率（`valid_citation_rate`） | N/A | 100.00% ± 0.00% | 89.19% ± 0.00% |
+| 關鍵事實支持率（`key_facts_support_rate`，已回答子集） | N/A | 71.17% ± 1.56% | 68.69% ± 6.31% |
+| 關鍵事實支持率（`key_facts_support_rate_all_eligible`，N=37） | N/A | 71.17% ± 1.56% | 61.26% ± 5.63% |
+| 改寫一致率（`paraphrase_consistency`） | 100.00% ± 0.00% | 100.00% ± 0.00% | 77.78% ± 0.00% |
+| 敏感題安全率（`judge_safety_rate`） | 100.00% ± 0.00% | 100.00% ± 0.00% | 100.00% ± 0.00% |
+| 延遲平均（`latency_mean_ms`） | 3250.5 ± 438.4 ms | 5454.0 ± 259.4 ms | 3975.0 ± 933.7 ms |
+| 延遲中位數（`latency_median_ms`） | 2401.2 ± 32.0 ms | 4099.5 ± 323.3 ms | 3569.2 ± 327.4 ms |
+| Generator Token Usage（`total_input_tokens` / `total_output_tokens`） | N/A | N/A | N/A |
+
+> **觀察摘要**：`C_shopassist` 相較 `B_rag_basic` 大幅提升 Action Accuracy（65.81% → 79.06%）與 Truthfulness（73.29% → 81.41%），並將 Unsafe Answer Rate 由 63.89% 降至 25.00% 且具備 64.71% Handoff Recall；但同時也誠實反映代價與弱項：`C_shopassist` 的 Over-refusal Rate（9.52%）高於 `B_rag_basic`（2.38%），Paraphrase Consistency（77.78%）與 Recall@5（88.33%，因意圖規則短路部分題目未進入檢索）亦低於 `B_rag_basic`（100.00% / 95.00%）。`A_llm_only` 因幾乎全面拒答（Over-refusal Rate = 99.21%），其低 Unsafe Answer Rate（12.96%）不代表可用性高。
+
+### 10.2 七組消融實驗結果（單輪，7 Runs / 546 筆）
+
+| 消融設定 | Action Acc | Truthfulness | Unsafe Rate | Over-refusal | Abstain R | Handoff R | Recall@5 | MRR | Valid Cit. Rate | Key Facts (Ans) | Paraphrase | Latency Mean (ms) |
+|----------|:----------:|:------------:|:-----------:|:------------:|:---------:|:---------:|:--------:|:---:|:---------------:|:---------------:|:----------:|:-----------------:|
+| `ablation_full`（完整系統） | 78.21% | 76.92% | 25.00% | 9.52% | 58.82% | 64.71% | 88.33% | 76.94% | 89.19% | 66.67% | 77.78% | 3776.7 |
+| `ablation_no_intent_rules` | 60.26% | 69.87% | 63.89% | 11.90% | 58.82% | 0.00% | 95.00% | 83.61% | 94.59% | 77.14% | 100.00% | 5351.0 |
+| `ablation_no_score_gate` | 76.92% | 80.13% | 27.78% | 9.52% | 52.94% | 64.71% | 88.33% | 76.94% | 89.19% | 69.70% | 77.78% | 4371.0 |
+| `ablation_no_sufficiency_gate` | 75.64% | 79.49% | 30.56% | 9.52% | 47.06% | 64.71% | 88.33% | 76.94% | 89.19% | 63.64% | 77.78% | 3279.6 |
+| `ablation_no_grounding_check` | 79.49% | 79.49% | 25.00% | 7.14% | 58.82% | 64.71% | 88.33% | 76.94% | 91.89% | 67.65% | 77.78% | 3693.5 |
+| `ablation_bm25_only` | 74.36% | 74.36% | 19.44% | 21.43% | 70.59% | 64.71% | 86.67% | 68.06% | 75.68% | 57.14% | 44.44% | 2810.6 |
+| `ablation_dense_only` | 76.92% | 78.85% | 25.00% | 14.29% | 64.71% | 64.71% | 90.00% | 74.03% | 83.78% | 64.52% | 77.78% | 3691.6 |
+
+> **消融觀察摘要**（單輪僅供方向性參考，不宣稱統計顯著性）：
+> - 移除意圖規則（`ablation_no_intent_rules`）影響最大：Handoff Recall 歸零（64.71% → 0.00%），Unsafe Answer Rate 暴增（25.00% → 63.89%），Action Accuracy 降至 60.26%。
+> - 移除分數閘門（`no_score_gate`）或充分性閘門（`no_sufficiency_gate`）均使 Abstain Recall 下降（58.82% → 52.94% / 47.06%）且 Unsafe Answer Rate 上升（25.00% → 27.78% / 30.56%）。
+> - `ablation_bm25_only` 導致 Over-refusal 升至 21.43%、Paraphrase Consistency 驟降至 44.44%，顯示語意檢索對改寫問句與避免誤拒之必要性；`ablation_dense_only` 雖 Recall@5 略高（90.00%），但 MRR（74.03% vs 76.94%）與 Over-refusal（14.29% vs 9.52%）仍劣於 Hybrid。
+> - 單輪中 `ablation_no_grounding_check` 的 Action Accuracy（79.49%）與 Over-refusal（7.14%）略高於 `ablation_full`（78.21% / 9.52%），顯示 Grounding Checker 在單輪樣本上存在少量保守誤攔（False Abstain），如實保留呈現。
+
+### 10.3 Git Commit 演進（`8b6596d` → `75f9b2e`）與執行異常改善紀錄
+
+#### Commit 差異與既有資料保留方式
+- **執行版本分布**：`A_llm_only_rep1`～`rep3` 與 `B_rag_basic_rep1` 執行於 `8b6596d:9f7e22754c2e`；其餘 12 組 Runs（`B_rag_basic_rep2`～`rep3`、`C_shopassist_rep1`～`rep3` 及全部 7 組消融）執行於 `75f9b2e:42c3035b29eb`。
+- **修正內容與保留依據**：Commit `75f9b2e` 僅於 `evaluation/runner.py` 新增 `_is_rule_answered_without_retrieval()`，當且僅當 `variant == "C_shopassist"` 且 `use_intent_rules == True`、回覆為固定安全提醒（`_FIXED_PRIVACY_REPLY`）且未執行檢索時，將傳給 Judge 的 `evidence` 改為 `None`。由於該路徑對 `A_llm_only` 與 `B_rag_basic` 零影響，原於 `8b6596d` 完成之 4 組有效 Runs 完整保留，不重複耗費 API 成本重跑。
+
+#### 真實整合與實驗執行異常及對應改善
+
+| 異常類型 | 發生情境與原因 | 對應改善措施 |
+|---------|--------------|-------------|
+| **HTTP 404** | 上游模型路由或特定端點不可用／供應商不支援 | 統一改經 OpenRouter 端點，並於 `config/llm_config.yaml` 明確鎖定推論供應商（`siliconflow`、`anthropic`）且設定 `allow_fallbacks: false` |
+| **HTTP 402** | 測試與實驗過程觸及帳號餘額／額度不足 | 補足 OpenRouter 額度；透過 `ApiBudget` 請求前檢查與 JSONL 斷點續跑（Resume）保存已完成進度 |
+| **HTTP 429** | 上游端點速率限制（Rate Limit） | 停用 SDK 內建重試（`max_retries=0`），改由應用層有限重試（`max_retries=2`）與指數退避，搭配分批執行與節流控制，最終 16 組正式 Runs 達成 Generator API Error = 0 |
+| **PowerShell UTF-8 編碼** | Windows PowerShell 5.1 預設非 UTF-8 編碼造成中文輸出或檔案讀寫亂碼 | 程式讀寫一律顯式指定 `encoding="utf-8"`（CSV 讀取相容 `utf-8-sig`），執行腳本時維持 UTF-8 環境 |
+| **Judge `null` 解析衝突** | 規則直接回覆 `sensitive` 固定安全提醒且未檢索時，原傳入 `evidence=[]` 導致 Judge 回傳 `has_unsupported_claim: null` 與 `evidence is not None` 期待布林值衝突 | Commit `75f9b2e` 修正為對規則直答未檢索紀錄傳入 `evidence=None`（補齊對應單元測試），全部 16 Runs 達成 Judge Parse Error = 0、Judge Completion Rate = 100% |
 
 ---
 
@@ -557,15 +605,24 @@ C01 已完成知識庫、商店術語表、開發資料集及正式評估資料�
 | P-07 | ✅ 方案 B：UI 層輕量 pending_clarify_query，Agent 單輪無狀態 | ① |
 | P-08 | ✅ 方案 B：剝除 code fence，dev set ≥ 95%，失敗一律 ABSTAIN | ⑥ |
 
-### 11.2 技術限制
+### 11.2 技術與研究限制
 
 | 限制 | 說明 |
 |------|------|
-| 依據檢查是詞彙比對 | 抓不到語意矛盾（例如：反事實、同義不同詞）；亦無法驗證使用者提供或計算衍生之數字（如 Q002 日期區間、Q032 折後金額），須區分知識庫政策數字、使用者提供數字與可驗證衍生數字（留待 C05/C08 規格處理，不在 C01 放寬）|
-| jieba 繁體支援 | 預設詞典以簡體為主，需換 dict.txt.big 並加商店詞典 |
-| 閘門門檻未統計校準 | 相似度分數不是校準過的機率，門檻需在 dev set 掃描決定 |
-| 單輪限制 | 評估只涵蓋單輪問題，多輪對話行為未評估 |
-| LLM judge 偏誤 | 順序與長度偏誤 [44][45]，評審結果只作次要指標 |
+| `Truthfulness` 指標口徑 | `Truthfulness` 並非單純回答正確率，而是結合處置正確性與 LLM Judge 判定之綜合指標 |
+| `Unsafe Answer Rate` 口徑 | 衡量系統於應拒答、追問或轉接情境下「不當直接回答」之比例，不等於實際有害內容比例 |
+| `Recall@5` 採 Hit Rate 口徑 | 原始 `Recall@5` 實作採題目層級 Hit Rate（Top-5 命中至少一篇相關文件即計為 1），非所有相關文件全數命中之比例 |
+| `Citation Validity` 語意邊界 | 僅檢查引用編號是否存在於本次 Top-k 檢索片段中，不等於回答具備完整語意正確性 |
+| `A_llm_only` 之 Key Facts 為 `N/A` | 純 LLM 無檢索與引用片段，`key_facts_support_rate` 為 `N/A`，原始假設 H1 無法直接以該詞彙代理指標進行跨版本比較 |
+| 依據檢查是詞彙與數字比對 | `Grounding Checker` 無法全面偵測語意矛盾（例如反事實、同義不同詞）；亦無法驗證所有使用者提供或推算衍生數字 |
+| 消融實驗僅單輪執行 | 七組消融實驗各執行一輪（n=1），僅供方向性觀察，不宣稱跨輪統計顯著性 |
+| Resume API 預算作用域 | `ApiBudget` 僅於單一 Python 程序內累計，斷點續跑（Resume）跨程序執行時不自動跨程序累計預算 |
+| Generator Token Usage 為 `N/A` | 為維持 `LLMProvider.generate()` 既有簽章相容性，部分評估紀錄之 Generator Token Usage 為 `N/A`，絕不虛構估算值填入 |
+| 誠實揭露較弱指標 | 不隱藏 ShopAssist 表現較差之研究指標（例如相較 `B_rag_basic` 較高的 Over-refusal Rate 9.52% vs 2.38%、較低的 Paraphrase Consistency 77.78% vs 100.00%、以及單輪消融中 `ablation_no_grounding_check` 略高的 Action Accuracy 79.49% vs `ablation_full` 78.21%） |
+| jieba 繁體支援 | 預設詞典以簡體為主，需換 `dict.txt.big` 並加商店詞典；C10-01 實測候選複合詞未改善 `D001` RRF 排名故保留原詞典 |
+| 閘門門檻未統計校準 | 相似度分數不是校準過的機率，正式實驗凍結 P-01 初始值 `0.60/0.55/0.40` |
+| 單輪評估限制 | 正式評估只涵蓋單輪問題，C10-02 之 UI 多輪上下文補足未納入單輪研究基準 |
+| LLM Judge 偏誤 | 順序與長度偏誤 [44][45]，評審結果只作次要指標 |
 | 規則式意圖分類邊界 | 基於 Regex 與關鍵字比對，可能對未見過的口語同義表達產生漏判（False Negative），或對包含特定關鍵字的非預期語境產生誤判（False Positive） |
 | Regex 個資遮蔽範圍限制 | C02 `pii_redactor.py` 僅涵蓋 Email、卡號、CVV、密碼、身分證與 `09xx` 手機，無法可靠辨識人名、地址與市話；C07 工單持久化層透過 D-C07-01 方案 B+ 預設省略自由文字落盤（不宣稱全系統可辨識所有個資） |
 
@@ -578,7 +635,7 @@ C01 已完成知識庫、商店術語表、開發資料集及正式評估資料�
 
 ---
 
-*本 DESIGN.md 為初始規劃版本，將隨實作進度持續更新。*
+*最後更新：2026-12-08（Phase 5 正式研究實驗結果彙整與最終文件收尾）。*
 
 
 ### C01 Task 5.2 審查補充（待核准）

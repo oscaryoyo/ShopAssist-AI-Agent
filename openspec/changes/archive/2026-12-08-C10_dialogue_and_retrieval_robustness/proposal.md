@@ -1,7 +1,7 @@
 # OpenSpec Change Proposal: C10_dialogue_and_retrieval_robustness
 
 - **Change ID**: `C10_dialogue_and_retrieval_robustness`
-- **狀態**: `IN PROGRESS`（設計決策已核准，進入實作階段）
+- **狀態**: `REVIEW`（C10-01～C10-05 實作與驗證已完成，待 Archive；C10-01 詞典實測差異已如實記錄）
 - **架構涵蓋模組**：
   - 模組 ① UI（`app/streamlit_app.py`）— C10-02
   - 模組 ② Query/Input（`src/intent_classifier.py`）— C10-03
@@ -52,8 +52,8 @@
 
 ## 4. 驗收條件（Acceptance Criteria）
 
-- [ ] **AC-1（C10-01）**：提出 `shop_terms.txt` 候選詞修改前後對照數據（Jieba Tokens、BM25/Dense/Hybrid Top-5、Recall@5、`dense_top`、`coverage`、Score Gate、False Abstain），確認 `D001` 檢索回 `KB-02-02` 且不破壞既有拒答控制。
-- [ ] **AC-2（C10-02）**：UI 輕量上下文涵蓋規格定義之 9 項情境，維持 `ShopAssistAgent.process(query)` 單輪介面，不呼叫額外 LLM API，且不影響正式單輪 Evaluation Runner。
-- [ ] **AC-3（C10-03）**：取消訂單政策詢問維持 `RETRIEVE`，執行請求正確路由至 `HANDOFF`，不使既有測試與常識性政策問句誤觸 `HANDOFF`。
-- [ ] **AC-4（C10-04）**：完成宅配免運案例四項歸因診斷並以最小 `SYSTEM_PROMPT` 改善完整度，且不違反 `grounding_checker` 規範、不補造無依據條件、不洩漏內部 `<evidence>` 標記。
-- [ ] **AC-5（C10-05）**：所有新增單元／整合測試與既有 403 項離線測試全數通過；Dev Set 新驗收獨立留存，不覆蓋 M5／Phase A 既有基準紀錄。
+- [x] **AC-1（C10-01，實測保留原詞典）**：已完成 `shop_terms.txt` 三項候選詞（`宅配運費`、`免運費門檻`、`退貨期限`）修改前後對照實驗（含 Jieba 與 BM25 快取重置）。實測結果顯示三候選詞均無改善或造成退步，依規格原則保留原詞典並維持拒答控制、RRF `k=60`、`Top-k=5` 與 Gate 門檻不變。**差異備註**：因此 `D001` 之 `KB-02-02` 未透過詞典增補進入 Hybrid RRF Top-5，如實記錄為研究與檢索限制，不為達標而強制修改詞典或門檻。
+- [x] **AC-2（C10-02）**：UI 輕量上下文涵蓋規格定義之 9 項情境，維持 `ShopAssistAgent.process(query)` 單輪介面，不呼叫額外 LLM API，且不影響正式單輪 Evaluation Runner。
+- [x] **AC-3（C10-03）**：取消訂單政策詢問維持 `RETRIEVE`，執行請求正確路由至 `HANDOFF`（複用 `USER_REQUEST`），不使既有測試與常識性政策問句誤觸 `HANDOFF`。
+- [x] **AC-4（C10-04）**：完成宅配免運案例四項歸因診斷並以最小 `SYSTEM_PROMPT` 改善完整度，且不違反 `grounding_checker` 規範、不補造無依據條件、不洩漏內部 `<evidence>` 標記。
+- [x] **AC-5（C10-05）**：所有新增單元／整合測試與既有離線測試全數通過；Dev Set 新驗收獨立留存，不覆蓋 M5／Phase A 既有基準紀錄。

@@ -1,7 +1,7 @@
 # Design: M5_real_model_integration
 
 - **Change ID**: `M5_real_model_integration`
-- **狀態**: `IN PROGRESS`（`D-M5-01` 維持 `Pending`；`D-M5-02` 至 `D-M5-07` 已依人工審查結論同步）
+- **狀態**: `REVIEW`（`D-M5-01` 至 `D-M5-07` 均已完成確認與實作；實際差異如下文紀錄）
 - **依據文件**：Proposal §5、Algorithm 1、Algorithm 2、`docs/DESIGN_DECISIONS_ACCEPTED.md`（P-01、P-03、P-06、P-08）
 
 ---
@@ -30,12 +30,12 @@
 
 ## 2. 七項待確認設計決策（D-M5-01 至 D-M5-07）
 
-### D-M5-01：模型選型（Pending）
+### D-M5-01：模型選型（Accepted）
 - **原則**：遵循 Proposal §5 與 P-06（固定成對異家族模型組合），並沿用 C03 `BAAI/bge-small-zh-v1.5` Embedding（CPU 離線）。
-- **候選方向**：
-  - **Generator**：Qwen 或 Llama 系列，透過 OpenAI 相容端點（`OpenAICompatibleProvider`）呼叫。
-  - **Judge**：Anthropic Claude 系列（`AnthropicJudge`），確保與 Generator 分屬不同模型家族。
-- **Pending 項目**：具體模型 ID、API Endpoint URL、單價（Input/Output per 1M tokens）、Rate Limit 與帳號可用額度，待人工提供與確認後寫入 `config/llm_config.yaml`（僅非敏感欄位）與 `.env`（API Key）。
+- **最終拍板與凍結設定**（`config/llm_config.yaml`）：
+  - **Generator**：`qwen/qwen3-30b-a3b-instruct-2507`，經 OpenRouter（`https://openrouter.ai/api/v1`）鎖定推論供應商 `siliconflow`（`allow_fallbacks: false`），`temperature=0`、`max_tokens=1024`、`timeout=30`。
+  - **Judge**：`anthropic/claude-haiku-4.5`，透過 `OpenRouterJudge(BaseJudge)` 經 OpenRouter 鎖定推論供應商 `anthropic`（`allow_fallbacks: false`），`temperature=0`、`max_tokens=512`、`timeout=30`（與 Generator 分屬不同模型家族）。
+- **與原規格差異說明**：原規格命名為 `AnthropicJudge`，最終實作改採 `OpenRouterJudge` 統一透過 `OPENROUTER_API_KEY` 呼叫並鎖定 `anthropic` 供應商，不影響 P-06 異家族原則與 `BaseJudge` 契約；另 `ApiBudget` 為單一 Python 程序內生效，跨程序 Resume 不自動累計預算（已列於 `DESIGN.md §11.2`）。
 
 ### D-M5-02：Mock / Real 模式切換（Accepted）
 - **原則**：維持 Mock 為預設開發與測試模式；Real 模式須由使用者明確啟用，不得誤觸付費 API。

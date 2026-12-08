@@ -10,11 +10,15 @@
 ## Requirements
 
 ### Requirement: AI Identity Disclosure and Mock Mode Banner
-The Streamlit UI MUST display an initial assistant greeting disclosing its AI identity and human-handoff option, and MUST clearly indicate when running in offline Mock mode.
+The Streamlit UI MUST display an initial assistant greeting disclosing its AI identity and human-handoff option, and MUST clearly indicate the active execution mode: offline Mock mode by default, or Real mode displaying the active provider and model name without exposing any API key.
 
 #### Scenario: Initial session load
 - **WHEN** a user opens a new Streamlit session
 - **THEN** the first message discloses that the service is provided by AI rather than a human agent and explains the handoff option, and the UI displays the Mock mode indicator
+
+#### Scenario: Initial session load in Real mode
+- **WHEN** Real mode is explicitly enabled with a valid `config/llm_config.yaml` and required API key environment variable
+- **THEN** the UI initializes the configured Real provider while preserving C09 `st.session_state` isolation and displays the active mode, provider, and model name without displaying or logging API keys
 
 ### Requirement: Single-Turn Chat and Session State Isolation
 The UI MUST store per-session `ShopAssistAgent`, conversation history, `prev_response`, `handoff_done`, and `pending_clarification` in `st.session_state`, pass the current query (or a bounded CLARIFY continuation) to `agent.process()`, handle exact pure greetings without invoking the agent, redact displayed user history with `pii_redactor.redact().redacted_text`, and prevent duplicate processing on rerun.
@@ -40,3 +44,33 @@ When the latest response status is `ABSTAIN` and `handoff_done` is `False`, the 
 #### Scenario: User clicks handoff after abstain
 - **WHEN** the user clicks the handoff button after an `ABSTAIN` response
 - **THEN** `on_handoff_button()` creates a `LOW_EVIDENCE_ESCALATION` ticket, sets `handoff_done` to `True` to prevent duplicate tickets on rerun, and displays `"模擬轉接，未通知任何真人客服。"`
+
+### Requirement: Fail-Fast on Invalid Real Mode Configuration
+When Real mode is explicitly enabled in Streamlit UI and configuration loading or provider validation fails, the UI MUST display a safe error notice and stop execution without silently falling back to `MockLLMProvider`.
+
+#### Scenario: Real mode misconfiguration in UI
+- **WHEN** Real mode is enabled but `llm_config.yaml` is invalid or the required API key is missing
+- **THEN** the UI displays a safe configuration error message (containing no secrets) and halts interaction instead of falling back to Mock mode
+
+### Requirement: UI-Layer Lightweight Multi-Turn Context Supplementation
+The Streamlit UI (`app/streamlit_app.py`) MUST support limited, PII-redacted context supplementation for short or anaphoric follow-up questions while keeping `ShopAssistAgent.process(query)` single-turn and stateless, without calling any extra LLM Query Rewrite API, concatenating full chat history, or using unverified LLM answers as policy evidence.
+
+#### Scenario: Return policy followed by expiration follow-up
+- **WHEN** a user asks a return policy question (e.g.,「一般商品退貨期限是幾天？」) and then sends a short follow-up lacking the subject (e.g.,「那如果已經超過期限呢？」)
+- **THEN** the UI supplements the follow-up with the redacted prior topic context before calling `ShopAssistAgent.process()`, enabling accurate retrieval without modifying `ShopAssistAgent` or calling an extra LLM
+
+#### Scenario: Short follow-up under the same topic and topic switch
+- **WHEN** a user sends a short follow-up on the same topic or switches to a new policy topic (e.g., from return policy to warranty or payment)
+- **THEN** the UI carries over the redacted topic only for same-topic follow-ups and clears/replaces the prior topic upon topic switch
+
+#### Scenario: Ambiguous reference clarification and pending clarification preservation
+- **WHEN** `pending_clarification` is active or a follow-up has no resolvable prior topic
+- **THEN** existing `pending_clarification` rules take precedence, and unresolvable ambiguous inputs are not forced onto an unrelated topic
+
+#### Scenario: New conversation reset and session isolation
+- **WHEN** a user starts a new conversation or multiple users run concurrent Streamlit sessions
+- **THEN** general multi-turn topic context is cleared on reset and strictly isolated within each `st.session_state`
+
+#### Scenario: High-priority safety routing and dual security check
+- **WHEN** raw user input contains `SENSITIVE` PII, `REFUSE` prompt-injection markers, or `HANDOFF` requests
+- **THEN** the UI MUST NOT rewrite or dilute the input with prior context, MUST apply `pii_redact()` and `classify()` to both raw and supplemented queries, and MUST preserve immediate `SENSITIVE`/`REFUSE`/`HANDOFF` routing

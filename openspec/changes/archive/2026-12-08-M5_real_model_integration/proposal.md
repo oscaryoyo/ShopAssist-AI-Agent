@@ -1,7 +1,7 @@
 # OpenSpec Change Proposal: M5_real_model_integration
 
 - **Change ID**: `M5_real_model_integration`
-- **狀態**: `IN PROGRESS`（僅實作 Phase 1–2 模型無關部分與 Phase 3 離線驗證工具；Phase 4–7 與真實 API 尚未執行）
+- **狀態**: `REVIEW`（Phase 1–7 實作、P-08 驗證與 16 Runs 正式研究實驗均已完成，待 Archive；實際差異與限制已如實記錄）
 - **架構涵蓋模組**：
   - 模組 ① UI（`app/streamlit_app.py`）
   - 模組 ⑥ Domain Knowledge Integration（`src/llm_provider.py`、`src/utils/config.py`、`config/llm_config.yaml`）
@@ -48,7 +48,7 @@
 
 | 決策編號 | 主題 | 狀態 | 審查結論與待確認重點 |
 |---------|------|------|-----------|
-| `D-M5-01` | 模型選型 | **Pending** | Generator（Qwen/Llama OpenAI 相容端點）與 Judge（Anthropic Claude）具體模型 ID、API Endpoint、價格與額度待確認（不阻擋模型無關之離線整合開發） |
+| `D-M5-01` | 模型選型 | **Accepted** | Generator：`qwen/qwen3-30b-a3b-instruct-2507`（OpenRouter / `siliconflow`，`allow_fallbacks: false`，`temperature=0`）；Judge：`anthropic/claude-haiku-4.5`（OpenRouter / `anthropic`，`allow_fallbacks: false`，`temperature=0`，符合 P-06 異家族原則）；已寫入 `config/llm_config.yaml` |
 | `D-M5-02` | Mock / Real 模式 | **Accepted** | 接受 `SHOPASSIST_LLM_MODE=mock\|real`（預設 `mock`）；Real 模式載入並驗證 `llm_config.yaml`，設定無效 fail-fast 不降級 |
 | `D-M5-03` | Provider 與 API 安全 | **Accepted** | 維持 `generate()` 介面相容；停用 SDK 自動重試，實作有限重試（預設 2 次）、安全錯誤資訊、`usage_stats`（區分 0 / N/A / 失敗）與請求前檢查介面 |
 | `D-M5-04` | ANSWER_META 驗證 | **Accepted** | 明確區分 API 成功率、格式解析率與端到端成功率；分開統計首次與重試後解析率；零分母回傳 `N/A`；預設禁止真實 API |
@@ -60,8 +60,8 @@
 
 ## 4. 驗收條件（Acceptance Criteria）
 
-- [ ] 七項設計決策（`D-M5-01` 至 `D-M5-07`）經人工審查確認。
-- [ ] 離線單元測試與整合測試全數通過（Mock 模式與 Stub 測試不觸發真實網路呼叫）。
-- [ ] Real 模式 Smoke Test 與 `<<ANSWER_META>>` dev set 解析率驗證達標（≥ 95%，P-08）。
-- [ ] `data/dev_questions.csv` 完整 Pipeline 校準完成並凍結設定（確認 D001、D014、D015、D016 表現）。
-- [ ] 正式研究實驗（3 版本 × 3 次＋7 組消融）於受控 Real 模式下完成，有效評審完成率與失敗案例完整記錄於 `DESIGN.md §10` 與 `§11`。
+- [x] 七項設計決策（`D-M5-01` 至 `D-M5-07`）經人工審查確認並完成實作對齊（實作差異：`AnthropicJudge` 實際以 `OpenRouterJudge` 經 OpenRouter 鎖定 `anthropic` 供應商呼叫 `anthropic/claude-haiku-4.5`；`ApiBudget` 為單程序上限，不跨 Python 程序累計）。
+- [x] 離線單元測試與整合測試全數通過（Mock 模式與 Stub 測試不觸發真實網路呼叫）。
+- [x] Real 模式 Smoke Test 與 `<<ANSWER_META>>` dev set 解析率驗證達標（P-08：25 題 Dev Set、19 次真實 Generator 呼叫、Schema Validity Rate = 100%，`formal_p08_accepted=true`）。
+- [x] `data/dev_questions.csv` 校準基準與正式實驗參數完成凍結（保留 P-01 初始門檻 `0.60 / 0.55 / 0.40`，未觸碰正式評估集調參，完整指紋記錄於各 Run `run_meta.json`）。
+- [x] 正式研究實驗（3 版本 × 3 次＋7 組消融，合計 16 Runs / 1,248 筆）於受控 Real 模式下完成，Judge Completion Rate = 100%、Generator API Error = 0、Judge Parse Error = 0、`dense_only` 無 fallback，完整結果與研究限制已記錄於 `DESIGN.md §10` 與 `§11`。
