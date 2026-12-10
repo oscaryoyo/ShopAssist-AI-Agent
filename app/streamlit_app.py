@@ -32,6 +32,7 @@ from src.intent_classifier import (
 )
 from src.output_formatter import SIMULATED_HANDOFF_NOTICE, FormattedOutput, format_response
 from src.pii_redactor import redact as pii_redact
+from src.retriever import HybridRetriever
 from src.ticket_store import TicketStore
 from src.utils.config import (
     describe_llm_config,
@@ -221,6 +222,53 @@ def reset_conversation_context() -> None:
     st.session_state["pending_clarification"] = None
     st.session_state["last_topic_query"] = None
     st.session_state["last_topic_category"] = None
+
+
+_SECRET_ENV_ALLOWLIST: tuple[str, ...] = (
+    "SHOPASSIST_LLM_MODE",
+    "OPENROUTER_API_KEY",
+    "OPENAI_API_KEY",
+    "ANTHROPIC_API_KEY",
+    "SHOPASSIST_TICKET_PATH",
+)
+
+
+def _sync_streamlit_secrets_to_env() -> None:
+    """安全橋接 Streamlit Secrets 頂層白名單鍵至 os.environ（不覆蓋既有環境變數，不記錄金鑰）。"""
+    try:
+        secrets = st.secrets
+        for key in _SECRET_ENV_ALLOWLIST:
+            if os.environ.get(key):
+                continue
+            if key in secrets:
+                val = secrets[key]
+                if isinstance(val, str) and val.strip():
+                    os.environ[key] = val.strip()
+    except Exception:
+        # 本機無 .streamlit/secrets.toml 或測試環境未設定 secrets 時靜默略過
+        return
+
+
+class _ThreadSafeRetriever:
+    """以單程序鎖保護共用唯讀 HybridRetriever 之多執行緒懶載入與推論。"""
+
+    def __init__(self, kb_dir: str | Path = "data/knowledge_base") -> None:
+        self._retriever = HybridRetriever(kb_dir=kb_dir, lazy_dense=True)
+        self._lock = threading.Lock()
+
+    @property
+    def chunks(self) -> list[dict[str, Any]]:
+        return self._retriever.chunks
+
+    def retrieve(self, query: str, mode: str = "hybrid", k: int = 5) -> dict[str, Any]:
+        with self._lock:
+            return self._retriever.retrieve(query, mode=mode, k=k)
+
+
+@st.cache_resource
+def get_shared_retriever(kb_dir: str = "data/knowledge_base") -> _ThreadSafeRetriever:
+    """跨 Session 共用單一唯讀檢索器與 BGE Embedding 模型（不共享 Agent 或對話狀態）。"""
+    return _ThreadSafeRetriever(kb_dir=kb_dir)
 
 
 @st.cache_resource
@@ -415,10 +463,16 @@ def _create_default_agent(
     llm_config_path: str | Path | None = None,
     llm_mode: str | None = None,
 ) -> ShopAssistAgent:
+    _sync_streamlit_secrets_to_env()
     llm_config = load_validated_llm_config(path=llm_config_path, mode=llm_mode)
     config = make_c_shopassist_config(llm_config=llm_config)
     store = _SerializedTicketStore(file_path=ticket_path)
-    return ShopAssistAgent(config=config, ticket_store=store)
+    shared_retriever = get_shared_retriever(kb_dir=config.kb_dir)
+    return ShopAssistAgent(
+        config=config,
+        ticket_store=store,
+        retriever=shared_retriever,
+    )
 
 
 def _get_agent_mode_info(agent: Any) -> tuple[str, str, str]:
@@ -436,6 +490,7 @@ def init_session_state(
     llm_mode: str | None = None,
 ) -> None:
     """初始化每個 Session 獨立的 st.session_state。"""
+    _sync_streamlit_secrets_to_env()
     if "agent" not in st.session_state:
         if agent is not None:
             st.session_state["agent"] = agent
